@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Pengaturan gaji bulanan, anggaran ekstra, strategi pelunasan, tanggal gajian, dan preferensi pengingat bulanan maupun harian.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthlySalary": { "type": "number" },
+        "additionalIncome": { "type": "number" },
+        "livingExpenses": { "type": "number" },
+        "emergencySavings": { "type": "number" },
+        "extraMonthlyBudget": { "type": "number" },
+        "strategy": { "type": "string", "enum": ["avalanche", "snowball"] },
+        "reminderLeadDays": { "type": "integer", "enum": [0, 1, 3, 7, 14] },
+        "remindersEnabled": { "type": "boolean" },
+        "browserNotifyEnabled": { "type": "boolean" },
+        "paydayDay": { "type": "integer" },
+        "dailyReminderEnabled": { "type": "boolean" },
+        "dailyReminderTime": { "type": "string", "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "dailyBudgetTarget": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "monthlySalary",
+        "additionalIncome",
+        "livingExpenses",
+        "emergencySavings",
+        "extraMonthlyBudget",
+        "strategy",
+        "reminderLeadDays",
+        "remindersEnabled",
+        "browserNotifyEnabled",
+        "paydayDay",
+        "dailyReminderEnabled",
+        "dailyReminderTime",
+        "dailyBudgetTarget",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Debt": {
+      "title": "Debt",
+      "description": "Rincian hutang atau cicilan bulanan milik pengguna.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["kpr", "kendaraan", "kartu_kredit", "paylater", "pinjaman", "lainnya"] },
+        "principalOriginal": { "type": "number" },
+        "principalRemaining": { "type": "number" },
+        "monthlyPayment": { "type": "number" },
+        "annualInterestRate": { "type": "number" },
+        "dueDay": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["aktif", "lunas"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "category",
+        "principalOriginal",
+        "principalRemaining",
+        "monthlyPayment",
+        "annualInterestRate",
+        "dueDay",
+        "notes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Catatan pembayaran cicilan bulanan untuk setiap hutang.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "debtId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "debtName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "periodKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "amountPaid": { "type": "number" },
+        "extraAmount": { "type": "number" },
+        "paidDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "debtId",
+        "debtName",
+        "periodKey",
+        "amountPaid",
+        "extraAmount",
+        "paidDate",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Akun dompet pengguna untuk melacak saldo rekening bank, e-wallet, dan uang tunai.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "type": { "type": "string", "enum": ["bank", "ewallet", "cash"] },
+        "balance": { "type": "number" },
+        "accountHint": { "type": "string", "maxLength": 40 },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "type",
+        "balance",
+        "accountHint",
+        "isDefault",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Catatan pemasukan, pengeluaran, dan transfer antar dompet termasuk hasil deteksi otomatis dari chat.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["pemasukan", "pengeluaran", "transfer"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "walletId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "walletName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetWalletId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "rawInput": { "type": "string", "maxLength": 240 },
+        "txDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "type",
+        "amount",
+        "category",
+        "walletId",
+        "walletName",
+        "targetWalletId",
+        "description",
+        "rawInput",
+        "txDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Pengaturan keuangan dan pengingat milik pengguna (docId = 'settings')."
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/Debt" },
+      "description": "Daftar rincian hutang pribadi milik pengguna."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Riwayat pembayaran cicilan hutang per bulan."
+    },
+    "/users/{userId}/wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Daftar dompet rekening bank, e-wallet, dan uang tunai milik pengguna."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Riwayat transaksi pemasukan, pengeluaran, dan transfer milik pengguna."
+    }
+  }
+}

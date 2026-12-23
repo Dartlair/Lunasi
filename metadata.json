@@ -1,0 +1,6 @@
+{
+  "name": "Lunasi",
+  "description": "Aplikasi perencanaan pelunasan hutang pribadi dengan ringkasan total hutang, rincian cicilan bulanan, pengingat otomatis, grafik pelunasan, simulasi pelunasan ekstra berbasis gaji, dan tips keuangan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
