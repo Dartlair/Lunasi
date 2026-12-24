@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, CheckCircle2, MessageSquarePlus, Wallet } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ChevronRight, MessageSquarePlus, Wallet } from 'lucide-react';
 import {
   AppTab,
   ComparisonSimulation,
@@ -652,17 +652,19 @@ export function OverviewView({
             </button>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto -mx-2 px-2">
+            <table className="w-full text-sm border-separate border-spacing-y-1">
               <thead>
-                <tr className="border-b border-[#E0E6E3] text-xs text-[#52635B]">
-                  <th className="py-2.5 text-left font-medium">Nama Hutang</th>
-                  <th className="py-2.5 text-right font-medium">Bunga</th>
-                  <th className="py-2.5 text-right font-medium">Cicilan / bln</th>
-                  <th className="py-2.5 text-right font-medium">Sisa Pokok</th>
+                <tr className="text-[11px] text-[#73847C] font-medium">
+                  <th className="py-2 px-2.5 text-left font-medium w-9">#</th>
+                  <th className="py-2 px-2 text-left font-medium">Nama Hutang</th>
+                  <th className="py-2 px-2.5 text-right font-medium">Bunga</th>
+                  <th className="py-2 px-2.5 text-right font-medium">Cicilan / bln</th>
+                  <th className="py-2 px-2.5 text-right font-medium">Sisa Pokok</th>
+                  <th className="py-2 w-7" aria-hidden="true" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EEF2F0]">
+              <tbody>
                 {[...activeDebts]
                   .sort((a, b) =>
                     settings.strategy === 'avalanche'
@@ -670,27 +672,65 @@ export function OverviewView({
                       : a.principalRemaining - b.principalRemaining,
                   )
                   .slice(0, 5)
-                  .map((debt, idx) => (
-                    <tr key={debt.id} className="hover:bg-[#F9FBFA] transition-colors">
-                      <td className="py-3 pr-3">
-                        <p className="font-medium text-[#111C18]">
-                          {idx + 1}. {debt.name}
-                        </p>
-                        <p className="text-xs text-[#73847C]">
-                          {DEBT_CATEGORY_LABELS[debt.category]} · Tgl {debt.dueDay}
-                        </p>
-                      </td>
-                      <td className="py-3 text-right font-mono tabular-nums text-[#52635B]">
-                        {debt.annualInterestRate.toFixed(1)}%
-                      </td>
-                      <td className="py-3 text-right font-mono tabular-nums text-[#111C18]">
-                        {formatIDR(debt.monthlyPayment)}
-                      </td>
-                      <td className="py-3 text-right font-mono tabular-nums font-medium text-[#111C18]">
-                        {formatIDR(debt.principalRemaining)}
-                      </td>
-                    </tr>
-                  ))}
+                  .map((debt, idx) => {
+                    const isFirstFocus = idx === 0;
+                    const sharePct =
+                      totalRemaining > 0
+                        ? Math.max(1, Math.round((debt.principalRemaining / totalRemaining) * 100))
+                        : 0;
+                    return (
+                      <tr
+                        key={debt.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onNavigate('hutang')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onNavigate('hutang');
+                          }
+                        }}
+                        className={`group cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#0F5132]/40 dark:focus-visible:ring-[#45CC90]/50 ${
+                          isFirstFocus
+                            ? 'priority-focus-row'
+                            : 'hover:bg-[#F3F6F4]'
+                        }`}
+                      >
+                        <td className="py-3 px-2.5 rounded-l-lg align-middle">
+                          <span
+                            className={`font-mono tabular-nums text-xs font-semibold ${
+                              isFirstFocus ? 'text-[#0F5132]' : 'text-[#73847C]'
+                            }`}
+                          >
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                        </td>
+                        <td className="py-3 px-2 align-middle min-w-[160px]">
+                          <p className="font-medium text-[#111C18] leading-snug">
+                            {debt.name}
+                          </p>
+                          <p className="text-xs text-[#73847C] mt-0.5 leading-snug">
+                            {DEBT_CATEGORY_LABELS[debt.category]} · Tgl {debt.dueDay} · {sharePct}% sisa
+                            {isFirstFocus && (
+                              <span className="text-[#0F5132] font-medium"> · Fokus saat ini</span>
+                            )}
+                          </p>
+                        </td>
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-xs text-[#52635B] whitespace-nowrap align-middle">
+                          {debt.annualInterestRate.toFixed(1)}%
+                        </td>
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-xs text-[#111C18] whitespace-nowrap align-middle">
+                          {formatIDR(debt.monthlyPayment)}
+                        </td>
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-sm font-medium text-[#111C18] whitespace-nowrap align-middle">
+                          {formatIDR(debt.principalRemaining)}
+                        </td>
+                        <td className="py-3 pr-2.5 rounded-r-lg text-right align-middle">
+                          <ChevronRight className="w-3.5 h-3.5 text-[#73847C] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 inline-block" />
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>

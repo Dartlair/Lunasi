@@ -7,7 +7,7 @@ import {
   summarizeInterestIncome,
 } from './dailyInterest';
 import { parseIndonesianChatTransaction } from './chatParser';
-import { comparePayoffStrategies } from './debtMath';
+import { comparePayoffStrategies, downsampleSeries } from './debtMath';
 import { buildDebtMilestones } from './planningMath';
 import { buildPayoffTimelineModel } from './payoffTimeline';
 import { DebtItem, TransactionRecord, WalletItem } from '../types';
@@ -168,3 +168,20 @@ test('buildPayoffTimelineModel maps milestones to markers and computes debt span
   assert.ok(model.markers.some((m) => m.kind === 'bebas'));
   assert.ok(model.nextMilestone !== undefined);
 });
+
+test('downsampleSeries returns a fresh mutable array even when input is frozen and shorter than maxPoints', () => {
+  const frozen = Object.freeze([
+    { monthIndex: 2, val: 20 },
+    { monthIndex: 0, val: 0 },
+    { monthIndex: 1, val: 10 },
+  ]) as { monthIndex: number; val: number }[];
+  const copy = downsampleSeries(frozen, 40);
+  assert.notEqual(copy, frozen);
+  copy.push({ monthIndex: 3, val: 30 });
+  copy.sort((a, b) => a.monthIndex - b.monthIndex);
+  assert.deepEqual(
+    copy.map((p) => p.monthIndex),
+    [0, 1, 2, 3],
+  );
+});
+

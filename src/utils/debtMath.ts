@@ -508,7 +508,7 @@ export function comparePayoffStrategies(
 }
 
 export function downsampleSeries<T>(items: T[], maxPoints = 36): T[] {
-  if (items.length <= maxPoints) return items;
+  if (items.length <= maxPoints) return [...items];
   const step = Math.ceil((items.length - 1) / (maxPoints - 1));
   const result: T[] = [];
   for (let i = 0; i < items.length; i += step) {

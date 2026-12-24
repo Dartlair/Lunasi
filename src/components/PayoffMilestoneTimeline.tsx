@@ -50,7 +50,7 @@ export function PayoffMilestoneTimeline({
   // Merge chart points ensuring every milestone monthIndex is explicitly present so ReferenceDot lands precisely on the curve
   const chartData = useMemo(() => {
     const raw = comparison.chartSeries;
-    const base = downsampleSeries(raw, 40);
+    const base = [...downsampleSeries(raw, 40)];
     const present = new Set(base.map((p) => p.monthIndex));
     for (const mk of model.markers) {
       if (!present.has(mk.monthIndex)) {
@@ -61,7 +61,7 @@ export function PayoffMilestoneTimeline({
         }
       }
     }
-    return base.sort((a, b) => a.monthIndex - b.monthIndex);
+    return [...base].sort((a, b) => a.monthIndex - b.monthIndex);
   }, [comparison.chartSeries, model.markers]);
 
   const colors = {
@@ -339,12 +339,14 @@ export function PayoffMilestoneTimeline({
                   onMouseEnter={() => setSelectedMarkerId(ms.id)}
                   onMouseLeave={() => setSelectedMarkerId(null)}
                   onClick={() => setSelectedMarkerId((prev) => (prev === ms.id ? null : ms.id))}
-                  className={`pl-5 relative cursor-pointer rounded-r-lg py-1 transition-colors ${
-                    isSelected ? 'bg-[#F6F8F7]' : ''
+                  className={`pl-5 relative cursor-pointer rounded-r-lg py-1.5 transition-colors duration-150 ${
+                    isSelected
+                      ? 'bg-[#F3F6F4] dark:bg-white/[0.055]'
+                      : 'hover:bg-[#F9FBFA] dark:hover:bg-white/[0.03]'
                   }`}
                 >
                   <span
-                    className={`absolute -left-[9px] top-1.5 w-4 h-4 rounded-full border-2 border-white flex items-center justify-center ${
+                    className={`absolute -left-[9px] top-1.5 w-4 h-4 rounded-full border-2 border-white dark:border-[#131A17] flex items-center justify-center ${
                       ms.reached
                         ? 'bg-[#0F5132]'
                         : ms.kind === 'bebas'

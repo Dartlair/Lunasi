@@ -27,6 +27,7 @@ import {
 } from '../utils/debtMath';
 import { buildDebtMilestones, calculateHealthyDailyBudget } from '../utils/planningMath';
 import { PayoffMilestoneTimeline } from './PayoffMilestoneTimeline';
+import { AlternatingPrepayCard } from './AlternatingPrepayCard';
 
 interface SimulationViewProps {
   debts: DebtItem[];
@@ -635,6 +636,13 @@ export function SimulationView({
           </div>
         </div>
       </section>
+
+      {/* Skenario Bayar Awal Selang-Seling */}
+      <AlternatingPrepayCard
+        debts={debts}
+        settings={settings}
+        currentPeriodKey={currentPeriodKey}
+      />
 
       {/* Full Interactive Milestones Chart & Timeline */}
       <PayoffMilestoneTimeline
