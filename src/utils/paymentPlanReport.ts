@@ -6,7 +6,7 @@ import {
   PayoffSummary,
   UserSettings,
 } from '../types';
-import { formatDurationID, formatIDR, simulatePayoff } from './debtMath';
+import { formatDurationID, formatIDR, getTenorRangeLabel, simulatePayoff } from './debtMath';
 
 export interface PaymentPlanReportOptions {
   debts: DebtItem[];
@@ -167,8 +167,9 @@ export function buildPaymentPlanHtmlDocument(report: PaymentPlanReportData): str
         d.paymentPriority === 'ditunda' && d.deferredReason
           ? ` (${d.deferredReason})`
           : '';
+      const tenorText = getTenorRangeLabel(d);
       return `<tr>
-        <td>${escapeHtml(d.name)}${escapeHtml(note)}</td>
+        <td>${escapeHtml(d.name)}${escapeHtml(note)}${tenorText ? `<div style="font-size:10px;color:#52635B;margin-top:2px">Tenor: ${escapeHtml(tenorText)}</div>` : ''}</td>
         <td>${escapeHtml(DEBT_CATEGORY_LABELS[d.category])}</td>
         <td>${escapeHtml(priorityLabel)}</td>
         <td style="text-align:right">${escapeHtml(d.annualInterestRate.toFixed(1))}% / thn</td>

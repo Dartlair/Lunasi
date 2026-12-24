@@ -38,10 +38,14 @@ import {
   WalletType,
 } from '../types';
 import {
+  calculateTenorEndDate,
+  calculateTenorMonthsBetween,
   comparePayoffStrategies,
   formatDurationID,
   formatIDR,
   formatIDRCompact,
+  getTenorRangeLabel,
+  isValidDateStr,
   parseDecimalRateInput,
   parseNumericInput,
   toAnnualInterestRate,
@@ -56,6 +60,8 @@ import {
   validateProfileStep,
 } from '../utils/onboarding';
 import { generateSafeId } from '../lib/firebase';
+import { AutoCalcApplyPayload, LoanAutoCalcPanel } from './LoanAutoCalcPanel';
+import { LOAN_PROVIDERS } from '../utils/loanCalculator';
 
 export interface OnboardingResultPayload {
   settings: Omit<UserSettings, 'ownerId' | 'createdAt' | 'updatedAt'>;
@@ -206,6 +212,8 @@ export function OnboardingWizard({
       interestType: d.interestType ?? 'efektif',
       adminFeeMonthly: d.adminFeeMonthly ?? 0,
       tenorMonths: d.tenorMonths ?? 0,
+      tenorStartDate: d.tenorStartDate ?? '',
+      tenorEndDate: d.tenorEndDate ?? '',
       dueDay: d.dueDay,
       notes: d.notes,
       status: d.status,
@@ -215,12 +223,16 @@ export function OnboardingWizard({
   );
   const [debtName, setDebtName] = useState('');
   const [debtCategory, setDebtCategory] = useState<DebtCategory>('pinjaman');
+  const [debtOriginal, setDebtOriginal] = useState('');
   const [debtRemaining, setDebtRemaining] = useState('');
   const [debtMonthlyPay, setDebtMonthlyPay] = useState('');
   const [debtRateUnit, setDebtRateUnit] = useState<'tahunan' | 'bulanan'>('tahunan');
   const [debtRateInput, setDebtRateInput] = useState('0');
   const [debtInterestType, setDebtInterestType] = useState<InterestType>('efektif');
   const [debtAdminFee, setDebtAdminFee] = useState('0');
+  const [debtTenorMonths, setDebtTenorMonths] = useState('');
+  const [debtTenorStart, setDebtTenorStart] = useState('');
+  const [debtTenorEnd, setDebtTenorEnd] = useState('');
   const [debtDueDay, setDebtDueDay] = useState('25');
   const [debtPriority, setDebtPriority] = useState<DebtPaymentPriority>('utama');
 
@@ -349,11 +361,54 @@ export function OnboardingWizard({
     setNewWalletBalance('');
   };
 
+  const handleApplyDebtCalc = (payload: AutoCalcApplyPayload) => {
+    const {
+      result,
+      suggestedNamePrefix,
+      category: nextCat,
+      interestType: nextType,
+      monthlyRatePct,
+      tenorMonths: nextTenor,
+    } = payload;
+    if (!result.valid) return;
+
+    setDebtCategory(nextCat);
+    setDebtOriginal(String(result.principalOriginal));
+    setDebtRemaining(String(result.principalRemaining));
+    setDebtMonthlyPay(String(result.monthlyPayment));
+    setDebtRateUnit('bulanan');
+    setDebtRateInput(String(Math.round(monthlyRatePct * 100) / 100).replace('.', ','));
+    setDebtInterestType(nextType);
+    setDebtAdminFee(String(result.monthlyServiceFeeRp));
+    if (nextTenor > 0) {
+      setDebtTenorMonths(String(nextTenor));
+      setDebtTenorStart((curStart) => {
+        if (curStart) {
+          const end = calculateTenorEndDate(curStart, nextTenor);
+          if (end) setDebtTenorEnd(end);
+        }
+        return curStart;
+      });
+    }
+    if (suggestedNamePrefix) {
+      const knownPrefixes = LOAN_PROVIDERS.map((p) => p.defaultNamePrefix).filter(Boolean);
+      setDebtName((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed || knownPrefixes.includes(trimmed)) {
+          return suggestedNamePrefix;
+        }
+        return prev;
+      });
+    }
+    setErrorMsg('');
+  };
+
   const handleAddDebt = (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     const name = debtName.trim();
     const rem = parseNumericInput(debtRemaining);
+    const orig = Math.max(rem, parseNumericInput(debtOriginal) || rem);
     const pay = parseNumericInput(debtMonthlyPay);
     const rateRaw = parseDecimalRateInput(debtRateInput);
     const due = Math.min(31, Math.max(1, parseInt(debtDueDay, 10) || 25));
@@ -374,6 +429,28 @@ export function OnboardingWizard({
       setErrorMsg('Format bunga tidak valid.');
       return;
     }
+    const cleanStart = debtTenorStart.trim();
+    const cleanEnd = debtTenorEnd.trim();
+    if (cleanStart && !isValidDateStr(cleanStart)) {
+      setErrorMsg('Tanggal mulai tenor tidak valid.');
+      return;
+    }
+    if (cleanEnd && !isValidDateStr(cleanEnd)) {
+      setErrorMsg('Tanggal selesai tenor tidak valid.');
+      return;
+    }
+    if (cleanStart && cleanEnd && cleanEnd < cleanStart) {
+      setErrorMsg('Tanggal selesai tenor tidak boleh lebih awal dari tanggal mulai tenor.');
+      return;
+    }
+
+    const parsedTenor = Math.min(600, Math.max(0, Math.round(parseNumericInput(debtTenorMonths))));
+    const finalTenor =
+      parsedTenor > 0
+        ? parsedTenor
+        : cleanStart && cleanEnd
+        ? calculateTenorMonthsBetween(cleanStart, cleanEnd)
+        : 0;
 
     const annualRate = Math.min(200, toAnnualInterestRate(rateRaw, debtRateUnit));
 
@@ -383,13 +460,15 @@ export function OnboardingWizard({
         id: generateSafeId('debt'),
         name: name.slice(0, 80),
         category: debtCategory,
-        principalOriginal: rem,
+        principalOriginal: orig,
         principalRemaining: rem,
         monthlyPayment: pay,
         annualInterestRate: annualRate,
         interestType: debtInterestType,
         adminFeeMonthly: parseNumericInput(debtAdminFee),
-        tenorMonths: 0,
+        tenorMonths: finalTenor,
+        tenorStartDate: cleanStart,
+        tenorEndDate: cleanEnd,
         dueDay: due,
         notes: '',
         status: 'aktif',
@@ -398,10 +477,14 @@ export function OnboardingWizard({
       },
     ]);
     setDebtName('');
+    setDebtOriginal('');
     setDebtRemaining('');
     setDebtMonthlyPay('');
     setDebtRateInput('0');
     setDebtAdminFee('0');
+    setDebtTenorMonths('');
+    setDebtTenorStart('');
+    setDebtTenorEnd('');
     setDebtPriority('utama');
   };
 
@@ -1066,6 +1149,14 @@ export function OnboardingWizard({
                 )}
               </div>
 
+              <LoanAutoCalcPanel
+                defaultOpen={false}
+                defaultAutoApply={true}
+                compact={true}
+                tenorStartDate={debtTenorStart}
+                onApply={handleApplyDebtCalc}
+              />
+
               <form onSubmit={handleAddDebt} className="bg-[#F6F8F7] rounded-xl p-4 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
@@ -1073,7 +1164,7 @@ export function OnboardingWizard({
                     type="text"
                     value={debtName}
                     onChange={(e) => setDebtName(e.target.value)}
-                    placeholder="Nama hutang (mis. Kartu Kredit, Motor)"
+                    placeholder="Nama hutang (mis. SPinjam, SeaBank, Motor)"
                     className="px-3 py-2 text-sm border border-[#D4DCD8] rounded-lg bg-white"
                   />
                   <select
@@ -1090,7 +1181,21 @@ export function OnboardingWizard({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="ob-debt-orig" className="block text-[11px] text-[#52635B] mb-1">
+                      Total Awal Hutang (Rp, opsional)
+                    </label>
+                    <input
+                      id="ob-debt-orig"
+                      type="text"
+                      inputMode="numeric"
+                      value={debtOriginal}
+                      onChange={(e) => setDebtOriginal(e.target.value.replace(/[^\d]/g, ''))}
+                      placeholder="Sama dgn sisa pokok"
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white"
+                    />
+                  </div>
                   <div>
                     <label htmlFor="ob-debt-rem" className="block text-[11px] text-[#52635B] mb-1">
                       Sisa Pokok (Rp)
@@ -1105,6 +1210,9 @@ export function OnboardingWizard({
                       className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white"
                     />
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="ob-debt-pay" className="block text-[11px] text-[#52635B] mb-1">
                       Cicilan / Bln (Rp)
@@ -1207,6 +1315,74 @@ export function OnboardingWizard({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="ob-debt-tenor" className="block text-[11px] text-[#52635B] mb-1">
+                      Tenor (Bln, opsional)
+                    </label>
+                    <input
+                      id="ob-debt-tenor"
+                      type="text"
+                      inputMode="numeric"
+                      value={debtTenorMonths}
+                      onChange={(e) => {
+                        const cleaned = e.target.value.replace(/[^\d]/g, '');
+                        setDebtTenorMonths(cleaned);
+                        const m = Math.min(600, Math.max(0, Math.round(parseNumericInput(cleaned))));
+                        if (debtTenorStart && m > 0) {
+                          const end = calculateTenorEndDate(debtTenorStart, m);
+                          if (end) setDebtTenorEnd(end);
+                        }
+                      }}
+                      placeholder="12"
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ob-debt-start" className="block text-[11px] text-[#52635B] mb-1">
+                      Mulai Tenor (opsional)
+                    </label>
+                    <input
+                      id="ob-debt-start"
+                      type="date"
+                      value={debtTenorStart}
+                      onChange={(e) => {
+                        const nextStart = e.target.value;
+                        setDebtTenorStart(nextStart);
+                        const m = Math.min(600, Math.max(0, Math.round(parseNumericInput(debtTenorMonths))));
+                        if (nextStart && m > 0) {
+                          const end = calculateTenorEndDate(nextStart, m);
+                          if (end) setDebtTenorEnd(end);
+                        } else if (nextStart && debtTenorEnd && debtTenorEnd >= nextStart) {
+                          const diffM = calculateTenorMonthsBetween(nextStart, debtTenorEnd);
+                          if (diffM > 0) setDebtTenorMonths(String(diffM));
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ob-debt-end" className="block text-[11px] text-[#52635B] mb-1">
+                      Selesai Tenor (opsional)
+                    </label>
+                    <input
+                      id="ob-debt-end"
+                      type="date"
+                      value={debtTenorEnd}
+                      min={debtTenorStart || undefined}
+                      onChange={(e) => {
+                        const nextEnd = e.target.value;
+                        setDebtTenorEnd(nextEnd);
+                        if (debtTenorStart && nextEnd && nextEnd >= debtTenorStart) {
+                          const diffM = calculateTenorMonthsBetween(debtTenorStart, nextEnd);
+                          if (diffM > 0) setDebtTenorMonths(String(diffM));
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white"
+                    />
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="inline-flex rounded-lg border border-[#D4DCD8] overflow-hidden text-[11px]">
                     <button
@@ -1254,6 +1430,7 @@ export function OnboardingWizard({
                         <p className="text-sm font-medium text-[#111C18] truncate">{d.name}</p>
                         <p className="text-xs text-[#73847C]">
                           {DEBT_CATEGORY_LABELS[d.category]} · {d.annualInterestRate.toFixed(1)}% ({d.interestType === 'flat' ? 'Flat' : 'Efektif'}) · Tgl {d.dueDay}
+                          {getTenorRangeLabel(d) ? ` · ${getTenorRangeLabel(d)}` : ''}
                           {d.paymentPriority === 'ditunda' ? ' · Ditunda sementara' : ''}
                         </p>
                       </div>

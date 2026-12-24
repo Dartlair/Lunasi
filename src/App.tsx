@@ -77,6 +77,7 @@ import {
 } from './utils/planningMath';
 import type { NormalizedBackup } from './utils/exportImport';
 import { clearPinLock, loadPinConfig, type StoredPinConfig } from './utils/pinLock';
+import { useBackdropClose } from './hooks/useBackdropClose';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OverviewView } from './components/OverviewView';
 import { WalletChatView } from './components/WalletChatView';
@@ -85,8 +86,10 @@ import { RemindersView } from './components/RemindersView';
 import { SimulationView } from './components/SimulationView';
 import { StrategyView } from './components/StrategyView';
 import { TipsView } from './components/TipsView';
+import { isNoDeductPaymentNote } from './utils/prepaidMath';
 import { DebtFormModal } from './components/DebtFormModal';
 import { PaymentModal } from './components/PaymentModal';
+import { PrepaidAdjustModal } from './components/PrepaidAdjustModal';
 import { PaymentPlanReportModal } from './components/PaymentPlanReportModal';
 import { AuthModal } from './components/AuthModal';
 import { HomeView } from './components/HomeView';
@@ -157,7 +160,9 @@ function LunasiApp() {
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [editingDebt, setEditingDebt] = useState<DebtItem | null>(null);
   const [payingDebt, setPayingDebt] = useState<DebtItem | null>(null);
+  const [prepaidDebt, setPrepaidDebt] = useState<DebtItem | null>(null);
   const [deletingDebt, setDeletingDebt] = useState<DebtItem | null>(null);
+  const deleteDebtBackdrop = useBackdropClose(() => setDeletingDebt(null));
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [toast, setToast] = useState<string>('');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -225,6 +230,8 @@ function LunasiApp() {
         setReportModalOpen(false);
       } else if (deletingDebt) {
         setDeletingDebt(null);
+      } else if (prepaidDebt) {
+        setPrepaidDebt(null);
       } else if (payingDebt) {
         setPayingDebt(null);
       } else if (debtModalOpen) {
@@ -238,7 +245,7 @@ function LunasiApp() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [reportModalOpen, deletingDebt, payingDebt, debtModalOpen, authModalOpen, mobileMenuOpen]);
+  }, [reportModalOpen, deletingDebt, prepaidDebt, payingDebt, debtModalOpen, authModalOpen, mobileMenuOpen]);
 
   const reloadUserData = useCallback(async (uid: string) => {
     const [loadedSettings, loadedDebts, loadedPayments, loadedWallets, loadedTxs] =
@@ -522,6 +529,25 @@ function LunasiApp() {
     showToast(isEdit ? 'Rincian hutang diperbarui.' : 'Hutang baru ditambahkan.');
   };
 
+  const handleSavePrepaidAdjust = async (
+    updated: Omit<DebtItem, 'ownerId' | 'createdAt' | 'updatedAt'>,
+    summaryMessage: string,
+  ) => {
+    const finalDebt: DebtItem = {
+      ...updated,
+      ownerId: user?.uid ?? 'local-preview',
+    };
+
+    if (user) {
+      await upsertDebt(user.uid, finalDebt, true);
+      const refreshed = await fetchUserDebts(user.uid);
+      setDebts(refreshed);
+    } else {
+      setDebts((prev) => prev.map((d) => (d.id === finalDebt.id ? finalDebt : d)));
+    }
+    showToast(summaryMessage);
+  };
+
   const handleConfirmDeleteDebt = async () => {
     if (!deletingDebt) return;
     const target = deletingDebt;
@@ -550,34 +576,42 @@ function LunasiApp() {
     paidDate: string;
     note: string;
     walletId?: string;
+    skipDebtDeduction?: boolean;
   }) => {
     const totalPaid = payload.amountPaid + payload.extraAmount;
-    const walletId = payload.walletId ?? '';
+    const skipDebtDeduction = Boolean(payload.skipDebtDeduction);
+    const walletId = skipDebtDeduction ? '' : payload.walletId ?? '';
 
     if (user) {
-      const res = await recordDebtPayment(user.uid, {
-        debtId: payload.debt.id,
-        debtName: payload.debt.name,
-        periodKey: payload.periodKey,
-        amountPaid: payload.amountPaid,
-        extraAmount: payload.extraAmount,
-        paidDate: payload.paidDate,
-        note: payload.note,
-        walletId,
-        linkedTxId: '',
-      });
-      setPayments((prev) => [...prev, res.payment]);
-      setDebts((prev) =>
-        prev.map((d) =>
-          d.id === payload.debt.id
-            ? {
-                ...d,
-                principalRemaining: res.updatedDebtRemaining,
-                status: res.updatedDebtRemaining <= 0 ? 'lunas' : 'aktif',
-              }
-            : d,
-        ),
+      const res = await recordDebtPayment(
+        user.uid,
+        {
+          debtId: payload.debt.id,
+          debtName: payload.debt.name,
+          periodKey: payload.periodKey,
+          amountPaid: payload.amountPaid,
+          extraAmount: payload.extraAmount,
+          paidDate: payload.paidDate,
+          note: payload.note,
+          walletId,
+          linkedTxId: '',
+        },
+        { skipDebtDeduction },
       );
+      setPayments((prev) => [...prev, res.payment]);
+      if (!skipDebtDeduction) {
+        setDebts((prev) =>
+          prev.map((d) =>
+            d.id === payload.debt.id
+              ? {
+                  ...d,
+                  principalRemaining: res.updatedDebtRemaining,
+                  status: res.updatedDebtRemaining <= 0 ? 'lunas' : 'aktif',
+                }
+              : d,
+          ),
+        );
+      }
       if (res.linkedTx && typeof res.updatedWalletBalance === 'number') {
         setTransactions((prev) => [res.linkedTx!, ...prev]);
         setWallets((prev) =>
@@ -587,7 +621,9 @@ function LunasiApp() {
         );
       }
     } else {
-      const newRemaining = Math.max(0, payload.debt.principalRemaining - totalPaid);
+      const newRemaining = skipDebtDeduction
+        ? payload.debt.principalRemaining
+        : Math.max(0, payload.debt.principalRemaining - totalPaid);
       const linkedTxId = walletId ? generateSafeId('tx') : '';
       const chosenWallet = wallets.find((w) => w.id === walletId);
       const newPay: PaymentRecord = {
@@ -604,13 +640,15 @@ function LunasiApp() {
         linkedTxId,
       };
       setPayments((prev) => [...prev, newPay]);
-      setDebts((prev) =>
-        prev.map((d) =>
-          d.id === payload.debt.id
-            ? { ...d, principalRemaining: newRemaining, status: newRemaining <= 0 ? 'lunas' : 'aktif' }
-            : d,
-        ),
-      );
+      if (!skipDebtDeduction) {
+        setDebts((prev) =>
+          prev.map((d) =>
+            d.id === payload.debt.id
+              ? { ...d, principalRemaining: newRemaining, status: newRemaining <= 0 ? 'lunas' : 'aktif' }
+              : d,
+          ),
+        );
+      }
       if (chosenWallet && linkedTxId) {
         const linkedTx: TransactionRecord = {
           id: linkedTxId,
@@ -636,7 +674,9 @@ function LunasiApp() {
       }
     }
     showToast(
-      walletId
+      skipDebtDeduction
+        ? `Pembayaran "${payload.debt.name}" ditandai tanpa memotong sisa hutang.`
+        : walletId
         ? `Pembayaran "${payload.debt.name}" dicatat & saldo dompet diperbarui.`
         : `Pembayaran "${payload.debt.name}" dicatat.`,
     );
@@ -677,18 +717,23 @@ function LunasiApp() {
         return;
       }
     } else {
-      const restored = Math.min(
-        Math.max(targetDebt.principalOriginal, targetDebt.principalRemaining + totalOut),
-        targetDebt.principalRemaining + totalOut,
-      );
+      const wasNoDeduct = isNoDeductPaymentNote(payment.note);
+      const restored = wasNoDeduct
+        ? targetDebt.principalRemaining
+        : Math.min(
+            Math.max(targetDebt.principalOriginal, targetDebt.principalRemaining + totalOut),
+            targetDebt.principalRemaining + totalOut,
+          );
       setPayments((prev) => prev.filter((p) => p.id !== payment.id));
-      setDebts((prev) =>
-        prev.map((d) =>
-          d.id === payment.debtId
-            ? { ...d, principalRemaining: restored, status: restored <= 0 ? 'lunas' : 'aktif' }
-            : d,
-        ),
-      );
+      if (!wasNoDeduct) {
+        setDebts((prev) =>
+          prev.map((d) =>
+            d.id === payment.debtId
+              ? { ...d, principalRemaining: restored, status: restored <= 0 ? 'lunas' : 'aktif' }
+              : d,
+          ),
+        );
+      }
       if (payment.walletId) {
         setWallets((prev) =>
           prev.map((w) =>
@@ -741,6 +786,7 @@ function LunasiApp() {
 
   const handleAddTransaction = async (
     tx: Omit<TransactionRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+    options?: { markInterestDate?: string },
   ) => {
     const sourceWallet = wallets.find((w) => w.id === tx.walletId);
     if (!sourceWallet) return;
@@ -749,13 +795,20 @@ function LunasiApp() {
       tx.type === 'transfer' && tx.targetWalletId
         ? wallets.find((w) => w.id === tx.targetWalletId)
         : undefined;
+    const interestDate = options?.markInterestDate;
 
     if (user) {
-      const res = await createTransactionWithWalletSync(user.uid, tx);
+      const res = await createTransactionWithWalletSync(user.uid, tx, options);
       setTransactions((prev) => [res.transaction, ...prev]);
       setWallets((prev) =>
         prev.map((w) => {
-          if (w.id === sourceWallet.id) return { ...w, balance: res.sourceNewBalance };
+          if (w.id === sourceWallet.id) {
+            return {
+              ...w,
+              balance: res.sourceNewBalance,
+              ...(interestDate ? { lastInterestDate: interestDate } : {}),
+            };
+          }
           if (targetWallet && w.id === targetWallet.id && typeof res.targetNewBalance === 'number') {
             return { ...w, balance: res.targetNewBalance };
           }
@@ -779,7 +832,13 @@ function LunasiApp() {
       setTransactions((prev) => [created, ...prev]);
       setWallets((prev) =>
         prev.map((w) => {
-          if (w.id === sourceWallet.id) return { ...w, balance: sourceNewBalance };
+          if (w.id === sourceWallet.id) {
+            return {
+              ...w,
+              balance: sourceNewBalance,
+              ...(interestDate ? { lastInterestDate: interestDate } : {}),
+            };
+          }
           if (targetWallet && w.id === targetWallet.id && typeof targetNewBalance === 'number') {
             return { ...w, balance: targetNewBalance };
           }
@@ -789,7 +848,9 @@ function LunasiApp() {
     }
 
     showToast(
-      tx.type === 'pemasukan'
+      interestDate
+        ? `Bunga harian ${sourceWallet.name} dicatat & saldo diperbarui.`
+        : tx.type === 'pemasukan'
         ? `Pemasukan "${tx.description}" ditambahkan.`
         : tx.type === 'transfer'
         ? 'Transfer dicatat.'
@@ -1371,6 +1432,7 @@ function LunasiApp() {
                   }}
                   onDeleteDebt={(d) => setDeletingDebt(d)}
                   onPayDebt={(d) => setPayingDebt(d)}
+                  onAdjustPrepaid={(d) => setPrepaidDebt(d)}
                   onUndoPayment={handleUndoPayment}
                   onOpenReport={() => setReportModalOpen(true)}
                 />
@@ -1380,6 +1442,7 @@ function LunasiApp() {
                 <SimulationView
                   debts={debts}
                   settings={settings}
+                  currentPeriodKey={currentPeriodKey}
                   isDark={theme === 'dark'}
                   onUpdateSettings={handleUpdateSettings}
                   onOpenReport={() => setReportModalOpen(true)}
@@ -1439,6 +1502,14 @@ function LunasiApp() {
         onConfirm={handleConfirmPayment}
       />
 
+      {/* Prepaid / Advance Payment & Remaining Tenor Modal */}
+      <PrepaidAdjustModal
+        open={Boolean(prepaidDebt)}
+        debt={prepaidDebt}
+        onClose={() => setPrepaidDebt(null)}
+        onSave={handleSavePrepaidAdjust}
+      />
+
       {/* Creditor Payment Plan Report Preview & Export Modal */}
       <PaymentPlanReportModal
         open={reportModalOpen}
@@ -1483,9 +1554,7 @@ function LunasiApp() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setDeletingDebt(null);
-          }}
+          {...deleteDebtBackdrop}
         >
           <div className="w-full max-w-sm bg-white border border-[#E0E6E3] rounded-xl p-6 space-y-4">
             <h2 id="delete-modal-title" className="text-base font-semibold text-[#111C18]">

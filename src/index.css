@@ -28,6 +28,7 @@
     font-family: var(--font-sans);
     background-color: var(--color-canvas);
     color: var(--color-ink);
+    overscroll-behavior-x: none;
   }
 
   body {
@@ -35,11 +36,16 @@
     min-height: 100vh;
     background-color: var(--color-canvas);
     color: var(--color-ink);
+    overscroll-behavior-x: none;
   }
 
   button, a, input, select, textarea {
     outline-color: var(--color-brand);
   }
+}
+
+.overflow-x-auto {
+  overscroll-behavior-x: contain;
 }
 
 /* Deep Sage-Slate Dark Mode */

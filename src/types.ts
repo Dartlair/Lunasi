@@ -140,6 +140,8 @@ export interface DebtItem {
   interestType?: InterestType;
   adminFeeMonthly?: number;
   tenorMonths?: number;
+  tenorStartDate?: string; // YYYY-MM-DD
+  tenorEndDate?: string; // YYYY-MM-DD
   dueDay: number;
   notes: string;
   status: DebtStatus;
@@ -173,6 +175,9 @@ export interface WalletItem {
   balance: number;
   accountHint: string;
   isDefault: boolean;
+  annualYieldRate?: number; // % p.a. (mis. 3.5 untuk SeaBank)
+  interestTaxRate?: number; // % pajak bunga tabungan (mis. 20)
+  lastInterestDate?: string; // YYYY-MM-DD
   createdAt?: string | number | null;
   updatedAt?: string | number | null;
 }
@@ -261,7 +266,7 @@ export interface ComparisonSimulation {
   alternativeStrategySummary: PayoffSummary;
 }
 
-export type ReminderUrgency = 'terlambat' | 'hari_ini' | 'segera' | 'terjadwal' | 'ditunda' | 'lunas';
+export type ReminderUrgency = 'terlambat' | 'hari_ini' | 'segera' | 'terjadwal' | 'dibayar_depan' | 'ditunda' | 'lunas';
 
 export interface DebtReminder {
   debt: DebtItem;

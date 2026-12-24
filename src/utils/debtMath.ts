@@ -145,6 +145,71 @@ export function formatDurationID(months: number): string {
   return `${years} thn ${rem} bln`;
 }
 
+export function isValidDateStr(dateStr: string | undefined | null): boolean {
+  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return false;
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const maxDay = getDaysInMonth(y, m - 1);
+  return d <= maxDay;
+}
+
+export function calculateTenorEndDate(startDateStr: string, tenorMonths: number): string {
+  if (!isValidDateStr(startDateStr)) return '';
+  const months = Math.round(tenorMonths);
+  if (!Number.isFinite(months) || months <= 0) return '';
+  const [y, m, d] = startDateStr.split('-').map(Number);
+  const targetYear = y + Math.floor((m - 1 + months) / 12);
+  const targetMonthZero = (m - 1 + months) % 12;
+  const clampedDay = Math.min(d, getDaysInMonth(targetYear, targetMonthZero));
+  return `${targetYear}-${String(targetMonthZero + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function calculateTenorMonthsBetween(startDateStr: string, endDateStr: string): number {
+  if (!isValidDateStr(startDateStr) || !isValidDateStr(endDateStr)) return 0;
+  if (endDateStr < startDateStr) return 0;
+  const [sy, sm, sd] = startDateStr.split('-').map(Number);
+  const [ey, em, ed] = endDateStr.split('-').map(Number);
+  let months = (ey - sy) * 12 + (em - sm);
+  // If end day is significantly past the start day (half a month or more), round up by 1 month
+  if (ed - sd >= 16) {
+    months += 1;
+  }
+  return Math.min(600, Math.max(0, months));
+}
+
+export function formatShortDateID(dateStr: string | undefined | null): string {
+  if (!isValidDateStr(dateStr)) return '';
+  const [y, m, d] = (dateStr as string).split('-').map(Number);
+  return `${d} ${INDONESIAN_MONTHS[m - 1]} ${y}`;
+}
+
+export function getTenorRangeLabel(
+  debt: Pick<DebtItem, 'tenorMonths' | 'tenorStartDate' | 'tenorEndDate'>,
+): string {
+  const startLabel = formatShortDateID(debt.tenorStartDate);
+  const endLabel = formatShortDateID(debt.tenorEndDate);
+  const months = debt.tenorMonths && debt.tenorMonths > 0 ? Math.round(debt.tenorMonths) : 0;
+
+  if (startLabel && endLabel) {
+    return months > 0
+      ? `${startLabel} – ${endLabel} (${months} bln)`
+      : `${startLabel} – ${endLabel}`;
+  }
+  if (startLabel) {
+    return months > 0 ? `Mulai ${startLabel} (${months} bln)` : `Mulai ${startLabel}`;
+  }
+  if (endLabel) {
+    return months > 0 ? `Selesai ${endLabel} (${months} bln)` : `Selesai ${endLabel}`;
+  }
+  if (months > 0) {
+    return `Tenor ${months} bln`;
+  }
+  return '';
+}
+
+
 export interface SimulateOptions {
   debts: DebtItem[];
   extraMonthlyPayment?: number;
@@ -177,6 +242,7 @@ export function simulatePayoff({
       interestType: d.interestType === 'flat' ? ('flat' as const) : ('efektif' as const),
       adminFeeMonthly: Math.max(0, d.adminFeeMonthly ?? 0),
       isDeferred: d.paymentPriority === 'ditunda',
+      startPeriodKey: isValidDateStr(d.tenorStartDate) ? (d.tenorStartDate as string).slice(0, 7) : '',
       paidOffMonth: null as number | null,
     }));
 
@@ -242,9 +308,18 @@ export function simulatePayoff({
     const label = formatPeriodLabel(periodKey, false);
 
     // 1. Accrue monthly interest (flat uses initial principal, efektif uses remaining balance) + admin fee
+    // Skip accrual and payment during prepaid gap months (tenorStartDate strictly after current periodKey).
+    const maxPrepaidPausePeriod = shiftPeriodKey(initialPeriod, 24);
+    const isPrepaidInMonth = (w: (typeof working)[number]) =>
+      Boolean(
+        w.startPeriodKey &&
+          w.startPeriodKey > periodKey &&
+          w.startPeriodKey <= maxPrepaidPausePeriod,
+      );
+
     let monthInterest = 0;
     for (const item of working) {
-      if (item.balance <= 0.5) continue;
+      if (item.balance <= 0.5 || isPrepaidInMonth(item)) continue;
       const baseForInterest =
         item.interestType === 'flat' ? item.originalPrincipal : item.balance;
       const rawInterest = baseForInterest * item.monthlyRate + item.adminFeeMonthly;
@@ -262,12 +337,18 @@ export function simulatePayoff({
       .filter((w) => w.balance <= 0.5)
       .reduce((sum, w) => sum + w.minPayment, 0);
 
-    // 2b. Check if any primary ('utama') debt is still active.
+    // 2b. Check if any primary ('utama') non-prepaid debt is still active.
     // Postponed ('ditunda') debts stay paused until all primary debts reach zero.
+    // Prepaid debts are paused while periodKey < tenorStartDate (YYYY-MM).
     const hasActivePrimary = working.some((w) => !w.isDeferred && w.balance > 0.5);
     const activePhaseSet = new Set(
       working
-        .filter((w) => w.balance > 0.5 && (!hasActivePrimary || !w.isDeferred))
+        .filter(
+          (w) =>
+            w.balance > 0.5 &&
+            !isPrepaidInMonth(w) &&
+            (!hasActivePrimary || !w.isDeferred),
+        )
         .map((w) => w.id),
     );
 
@@ -476,11 +557,18 @@ export function buildDebtReminders(
 
       const paymentThisMonth = paymentMap.get(debt.id);
       const isPaidThisMonth = Boolean(paymentThisMonth) || debt.status === 'lunas';
-      const isDeferredNow = debt.paymentPriority === 'ditunda' && hasActivePrimary && !isPaidThisMonth;
+      const startPeriod = isValidDateStr(debt.tenorStartDate)
+        ? (debt.tenorStartDate as string).slice(0, 7)
+        : '';
+      const isPrepaidNow = !isPaidThisMonth && Boolean(startPeriod && startPeriod > periodKey);
+      const isDeferredNow =
+        debt.paymentPriority === 'ditunda' && hasActivePrimary && !isPaidThisMonth && !isPrepaidNow;
 
       let urgency: ReminderUrgency;
       if (isPaidThisMonth) {
         urgency = 'lunas';
+      } else if (isPrepaidNow) {
+        urgency = 'dibayar_depan';
       } else if (isDeferredNow) {
         urgency = 'ditunda';
       } else if (daysUntilDue < 0) {
@@ -510,8 +598,9 @@ export function buildDebtReminders(
         hari_ini: 1,
         segera: 2,
         terjadwal: 3,
-        ditunda: 4,
-        lunas: 5,
+        dibayar_depan: 4,
+        ditunda: 5,
+        lunas: 6,
       };
       if (rank[a.urgency] !== rank[b.urgency]) {
         return rank[a.urgency] - rank[b.urgency];

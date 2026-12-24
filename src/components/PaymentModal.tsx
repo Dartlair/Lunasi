@@ -2,6 +2,8 @@ import { FormEvent, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { DebtItem, WalletItem } from '../types';
 import { formatIDR, formatPeriodLabel, getTodayDateStr, parseNumericInput } from '../utils/debtMath';
+import { useBackdropClose } from '../hooks/useBackdropClose';
+import { NO_DEDUCT_NOTE_TAG } from '../utils/prepaidMath';
 
 interface PaymentModalProps {
   open: boolean;
@@ -17,6 +19,7 @@ interface PaymentModalProps {
     paidDate: string;
     note: string;
     walletId: string;
+    skipDebtDeduction?: boolean;
   }) => Promise<void>;
 }
 
@@ -33,8 +36,10 @@ export function PaymentModal({
   const [paidDate, setPaidDate] = useState(getTodayDateStr());
   const [walletId, setWalletId] = useState('');
   const [note, setNote] = useState('');
+  const [skipDebtDeduction, setSkipDebtDeduction] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const backdropClose = useBackdropClose(onClose);
 
   useEffect(() => {
     if (!open || !debt) return;
@@ -44,6 +49,7 @@ export function PaymentModal({
     const defaultWallet = wallets.find((w) => w.isDefault) ?? wallets[0];
     setWalletId(defaultWallet?.id ?? '');
     setNote('');
+    setSkipDebtDeduction(false);
     setError('');
   }, [open, debt, wallets]);
 
@@ -52,7 +58,9 @@ export function PaymentModal({
   const baseNum = parseNumericInput(amountPaid);
   const extraNum = parseNumericInput(extraAmount);
   const totalPay = baseNum + extraNum;
-  const projectedBalance = Math.max(0, debt.principalRemaining - totalPay);
+  const projectedBalance = skipDebtDeduction
+    ? debt.principalRemaining
+    : Math.max(0, debt.principalRemaining - totalPay);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -62,15 +70,23 @@ export function PaymentModal({
     }
     setError('');
     setSaving(true);
+    const trimmedNote = note.trim();
+    const finalNote = skipDebtDeduction
+      ? [trimmedNote.replace(NO_DEDUCT_NOTE_TAG, '').trim(), NO_DEDUCT_NOTE_TAG]
+          .filter(Boolean)
+          .join(' ')
+          .slice(0, 200)
+      : trimmedNote.slice(0, 200);
     try {
       await onConfirm({
         debt,
         periodKey,
         amountPaid: baseNum,
-        extraAmount: extraNum,
+        extraAmount: skipDebtDeduction ? 0 : extraNum,
         paidDate,
-        note: note.trim().slice(0, 200),
-        walletId,
+        note: finalNote,
+        walletId: skipDebtDeduction ? '' : walletId,
+        skipDebtDeduction,
       });
       onClose();
     } catch {
@@ -81,7 +97,7 @@ export function PaymentModal({
   };
 
   const selectedWallet = wallets.find((w) => w.id === walletId);
-  const walletInsufficient = Boolean(selectedWallet && totalPay > selectedWallet.balance);
+  const walletInsufficient = Boolean(!skipDebtDeduction && selectedWallet && totalPay > selectedWallet.balance);
 
   return (
     <div
@@ -89,9 +105,7 @@ export function PaymentModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="payment-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropClose}
     >
       <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white border border-[#E0E6E3] rounded-xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E0E6E3]">
@@ -207,9 +221,10 @@ export function PaymentModal({
             </label>
             <select
               id="pay-wallet"
-              value={walletId}
+              value={skipDebtDeduction ? '' : walletId}
+              disabled={skipDebtDeduction}
               onChange={(e) => setWalletId(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm border border-[#D4DCD8] rounded-lg bg-white text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#0F5132]/20 focus:border-[#0F5132]"
+              className="w-full px-3.5 py-2.5 text-sm border border-[#D4DCD8] rounded-lg bg-white text-[#111C18] disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[#0F5132]/20 focus:border-[#0F5132]"
             >
               <option value="">Jangan potong saldo dompet</option>
               {wallets.map((w) => (
@@ -223,6 +238,17 @@ export function PaymentModal({
                 Saldo {selectedWallet?.name} kurang dari total bayar; saldo akan disesuaikan ke Rp 0.
               </p>
             )}
+            <label className="mt-2.5 flex items-start gap-2 text-xs text-[#52635B] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={skipDebtDeduction}
+                onChange={(e) => setSkipDebtDeduction(e.target.checked)}
+                className="accent-[#0F5132] w-3.5 h-3.5 mt-0.5 shrink-0"
+              />
+              <span>
+                Sudah terbayar di luar / di depan — <strong className="text-[#111C18]">jangan potong sisa hutang</strong> maupun saldo dompet
+              </span>
+            </label>
           </div>
 
           <div>

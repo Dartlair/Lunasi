@@ -33,6 +33,7 @@ import {
   savePinLock,
   StoredPinConfig,
 } from '../utils/pinLock';
+import { useBackdropClose } from '../hooks/useBackdropClose';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthModalProps {
@@ -87,6 +88,7 @@ export function AuthModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [importing, setImporting] = useState(false);
+  const backdropClose = useBackdropClose(onClose);
 
   // PIN form state
   const [showPinForm, setShowPinForm] = useState(false);
@@ -229,9 +231,7 @@ export function AuthModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropClose}
     >
       <div className="w-full max-w-md max-h-[90vh] bg-white border border-[#E0E6E3] rounded-xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E0E6E3] shrink-0">

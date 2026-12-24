@@ -17,6 +17,10 @@ pub struct DebtItem {
     pub admin_fee_monthly: f64,
     #[serde(default)]
     pub tenor_months: u32,
+    #[serde(default)]
+    pub tenor_start_date: String,
+    #[serde(default)]
+    pub tenor_end_date: String,
     pub due_day: u8,
     pub notes: String,
     pub status: String,
@@ -258,6 +262,8 @@ mod tests {
             interest_type: "flat".into(),
             admin_fee_monthly: 25_000.0,
             tenor_months: 12,
+            tenor_start_date: "".into(),
+            tenor_end_date: "".into(),
             due_day: 10,
             notes: "".into(),
             status: "aktif".into(),

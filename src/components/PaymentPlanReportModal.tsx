@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, Printer, X } from 'lucide-react';
 import { DEBT_CATEGORY_LABELS, DebtItem, UserSettings } from '../types';
-import { formatDurationID, formatIDR } from '../utils/debtMath';
+import { formatDurationID, formatIDR, getTenorRangeLabel } from '../utils/debtMath';
+import { useBackdropClose } from '../hooks/useBackdropClose';
 import {
   buildPaymentPlanCsv,
   buildPaymentPlanHtmlDocument,
@@ -36,6 +37,7 @@ export function PaymentPlanReportModal({
   const [selectedDebtId, setSelectedDebtId] = useState<string>('all');
   const [includeProfile, setIncludeProfile] = useState(true);
   const [customNote, setCustomNote] = useState('');
+  const backdropClose = useBackdropClose(onClose);
 
   const activeDebts = useMemo(
     () => debts.filter((d) => d.status === 'aktif' && d.principalRemaining > 0),
@@ -74,9 +76,7 @@ export function PaymentPlanReportModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="report-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropClose}
     >
       <div className="w-full max-w-3xl max-h-[90vh] bg-white border border-[#E0E6E3] rounded-2xl flex flex-col overflow-hidden print:max-w-none print:w-full print:max-h-none print:border-0 print:rounded-none">
         {/* Header (hidden when printing) */}
@@ -216,6 +216,7 @@ export function PaymentPlanReportModal({
                         <p className="font-medium text-[#111C18]">{d.name}</p>
                         <p className="text-[10px] text-[#73847C]">
                           {DEBT_CATEGORY_LABELS[d.category]} · {d.annualInterestRate.toFixed(1)}%/thn
+                          {getTenorRangeLabel(d) ? ` · ${getTenorRangeLabel(d)}` : ''}
                         </p>
                       </td>
                       <td className="py-2.5 px-3 text-[#52635B]">

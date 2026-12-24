@@ -22,6 +22,9 @@ const INCOME_KEYWORDS = [
   'refund',
   'reimburse',
   'dividen',
+  'bunga',
+  'bunga harian',
+  'bunga tabungan',
   'upah',
   'honor',
 ];
@@ -66,6 +69,10 @@ const CATEGORY_RULES: { category: string; keywords: string[] }[] = [
   {
     category: 'Gaji',
     keywords: ['gajian', 'gaji', 'upah', 'honor', 'salary'],
+  },
+  {
+    category: 'Bunga Harian',
+    keywords: ['bunga harian', 'bunga tabungan', 'bunga seabank', 'bunga bank', 'bunga deposito', 'bunga'],
   },
   {
     category: 'Bonus / Sampingan',
@@ -388,10 +395,10 @@ export function parseIndonesianChatTransaction(
   // Detect category
   let category = type === 'pemasukan' ? 'Pemasukan Lain' : 'Lainnya';
   for (const rule of CATEGORY_RULES) {
-    if (type === 'pemasukan' && !['Gaji', 'Bonus / Sampingan'].includes(rule.category)) {
+    if (type === 'pemasukan' && !['Gaji', 'Bunga Harian', 'Bonus / Sampingan'].includes(rule.category)) {
       continue;
     }
-    if (type === 'pengeluaran' && ['Gaji', 'Bonus / Sampingan'].includes(rule.category)) {
+    if (type === 'pengeluaran' && ['Gaji', 'Bunga Harian', 'Bonus / Sampingan'].includes(rule.category)) {
       continue;
     }
     if (rule.keywords.some((kw) => lower.includes(kw))) {

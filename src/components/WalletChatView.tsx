@@ -31,7 +31,10 @@ import {
 } from '../types';
 import { formatAxisIDR, formatIDR, getTodayDateStr, parseNumericInput } from '../utils/debtMath';
 import { parseIndonesianChatTransaction } from '../utils/chatParser';
+import { BANK_YIELD_PRESETS, calculateDailyInterestBreakdown } from '../utils/dailyInterest';
 import type { SpendingSnapshot } from '../utils/planningMath';
+import { DailyInterestCard } from './DailyInterestCard';
+import { useBackdropClose } from '../hooks/useBackdropClose';
 
 interface WalletChatViewProps {
   wallets: WalletItem[];
@@ -43,7 +46,10 @@ interface WalletChatViewProps {
     isEdit: boolean,
   ) => Promise<void>;
   onDeleteWallet: (wallet: WalletItem) => Promise<void>;
-  onAddTransaction: (tx: Omit<TransactionRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  onAddTransaction: (
+    tx: Omit<TransactionRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+    options?: { markInterestDate?: string },
+  ) => Promise<void>;
   onEditTransaction: (
     tx: TransactionRecord,
     patch: { amount: number; category: string; description: string; txDate: string },
@@ -53,8 +59,8 @@ interface WalletChatViewProps {
 
 const EXAMPLE_PROMPTS = [
   'aku baru beli makanan seharga 50ribu pake gopay',
+  'bunga harian seabank 921',
   'aku baru gajian senilai 12 juta masuk bca',
-  'isi bensin 40rb cash',
   'transfer 500rb dari bca ke gopay',
 ];
 
@@ -90,6 +96,8 @@ export function WalletChatView({
   const [wBalance, setWBalance] = useState('');
   const [wHint, setWHint] = useState('');
   const [wDefault, setWDefault] = useState(false);
+  const [wYieldRate, setWYieldRate] = useState('');
+  const [wTaxRate, setWTaxRate] = useState('20');
   const [wError, setWError] = useState('');
 
   // Transaction edit modal state
@@ -100,6 +108,10 @@ export function WalletChatView({
   const [txDate, setTxDate] = useState('');
   const [txError, setTxError] = useState('');
   const [savingEditTx, setSavingEditTx] = useState(false);
+
+  const walletModalBackdrop = useBackdropClose(() => setWalletModalOpen(false));
+  const deleteWalletBackdrop = useBackdropClose(() => setDeletingWallet(null));
+  const editTxBackdrop = useBackdropClose(() => setEditingTx(null));
 
   const parsed = useMemo(
     () => parseIndonesianChatTransaction(chatInput, wallets),
@@ -221,6 +233,8 @@ export function WalletChatView({
     setWBalance('');
     setWHint('');
     setWDefault(wallets.length === 0);
+    setWYieldRate('');
+    setWTaxRate('20');
     setWError('');
     setWalletModalOpen(true);
   };
@@ -232,6 +246,8 @@ export function WalletChatView({
     setWBalance(String(Math.round(wallet.balance)));
     setWHint(wallet.accountHint);
     setWDefault(wallet.isDefault);
+    setWYieldRate((wallet.annualYieldRate ?? 0) > 0 ? String(wallet.annualYieldRate) : '');
+    setWTaxRate(String(wallet.interestTaxRate ?? 20));
     setWError('');
     setWalletModalOpen(true);
   };
@@ -243,6 +259,10 @@ export function WalletChatView({
       return;
     }
     const bal = parseNumericInput(wBalance);
+    const parsedYield = Number(wYieldRate.replace(',', '.'));
+    const safeYield = Number.isFinite(parsedYield) ? Math.min(50, Math.max(0, parsedYield)) : 0;
+    const parsedTax = Number(wTaxRate.replace(',', '.'));
+    const safeTax = Number.isFinite(parsedTax) ? Math.min(50, Math.max(0, parsedTax)) : 20;
     await onSaveWallet(
       {
         id: editingWallet?.id ?? '',
@@ -251,6 +271,9 @@ export function WalletChatView({
         balance: bal,
         accountHint: wHint.trim(),
         isDefault: wDefault,
+        annualYieldRate: wType === 'bank' ? safeYield : 0,
+        interestTaxRate: wType === 'bank' ? safeTax : 20,
+        lastInterestDate: editingWallet?.lastInterestDate ?? '',
       },
       Boolean(editingWallet),
     );
@@ -380,6 +403,16 @@ export function WalletChatView({
           </div>
         </div>
       </section>
+
+      {/* Pemasukan Bunga Harian (SeaBank & Bank Digital) */}
+      <DailyInterestCard
+        wallets={wallets}
+        transactions={transactions}
+        onRecordInterest={async (tx, markInterestDate) => {
+          await onAddTransaction(tx, { markInterestDate });
+        }}
+        onOpenEditWallet={openEditWallet}
+      />
 
       {/* Progres Budget Harian & Ringkasan Kategori Bulan Ini */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
@@ -701,10 +734,17 @@ export function WalletChatView({
               </div>
             </div>
 
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="text-xl font-semibold tabular-nums tracking-tight text-[#111C18]">
-                {formatIDR(w.balance)}
-              </p>
+            <div className="flex items-end justify-between gap-2">
+              <div>
+                <p className="text-xl font-semibold tabular-nums tracking-tight text-[#111C18]">
+                  {formatIDR(w.balance)}
+                </p>
+                {(w.annualYieldRate ?? 0) > 0 && (
+                  <p className="text-[11px] text-[#0F5132] font-mono tabular-nums mt-0.5">
+                    {w.annualYieldRate}% p.a. · ~{formatIDR(calculateDailyInterestBreakdown(w.balance, w.annualYieldRate ?? 0, w.interestTaxRate ?? 20).netDaily)}/hari
+                  </p>
+                )}
+              </div>
               {w.isDefault && (
                 <span className="text-[11px] font-medium text-[#0F5132]">Utama</span>
               )}
@@ -833,9 +873,7 @@ export function WalletChatView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="wallet-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setWalletModalOpen(false);
-          }}
+          {...walletModalBackdrop}
         >
           <div className="w-full max-w-md bg-white border border-[#E0E6E3] rounded-xl">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E0E6E3]">
@@ -916,6 +954,60 @@ export function WalletChatView({
                   className="w-full px-3.5 py-2.5 text-sm border border-[#D4DCD8] rounded-lg"
                 />
               </div>
+              {wType === 'bank' && (
+                <div className="rounded-lg border border-[#E0E6E3] bg-[#F6F8F7] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-xs font-medium text-[#111C18]">
+                      Bunga Harian Tabungan (opsional)
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {BANK_YIELD_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setWYieldRate(String(preset.annualYieldRate));
+                            setWTaxRate(String(preset.defaultTaxRate));
+                          }}
+                          className="px-2 py-0.5 text-[10px] font-medium text-[#0F5132] bg-[#E6F2EC] hover:bg-[#D4E9DE] rounded"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="w-yield" className="block text-[11px] text-[#52635B] mb-1">
+                        Bunga / Tahun (% p.a.)
+                      </label>
+                      <input
+                        id="w-yield"
+                        type="text"
+                        inputMode="decimal"
+                        value={wYieldRate}
+                        onChange={(e) => setWYieldRate(e.target.value.replace(/[^\d.,]/g, ''))}
+                        placeholder="Mis. 3.5"
+                        className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#D4DCD8] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="w-tax" className="block text-[11px] text-[#52635B] mb-1">
+                        Pajak Bunga (%)
+                      </label>
+                      <input
+                        id="w-tax"
+                        type="text"
+                        inputMode="decimal"
+                        value={wTaxRate}
+                        onChange={(e) => setWTaxRate(e.target.value.replace(/[^\d.,]/g, ''))}
+                        placeholder="20"
+                        className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#D4DCD8] rounded-lg"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
               <label className="flex items-center gap-2 text-sm text-[#111C18] cursor-pointer">
                 <input
                   type="checkbox"
@@ -952,9 +1044,7 @@ export function WalletChatView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="wallet-delete-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setDeletingWallet(null);
-          }}
+          {...deleteWalletBackdrop}
         >
           <div className="w-full max-w-sm bg-white border border-[#E0E6E3] rounded-xl p-6 space-y-4">
             <h2 id="wallet-delete-title" className="text-base font-semibold text-[#111C18]">
@@ -999,9 +1089,7 @@ export function WalletChatView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="tx-edit-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setEditingTx(null);
-          }}
+          {...editTxBackdrop}
         >
           <div className="w-full max-w-md bg-white border border-[#E0E6E3] rounded-xl">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E0E6E3]">

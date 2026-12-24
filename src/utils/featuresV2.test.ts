@@ -247,3 +247,87 @@ test('pinLock uses PBKDF2 and enforces escalating cooldown after repeated failur
   }
   assert.equal(getPinLockoutRemainingSeconds(cfg, t0), 60);
 });
+
+test('tenor date helpers validate calendar dates, clamp month ends, and format ranges', async () => {
+  const {
+    calculateTenorEndDate,
+    calculateTenorMonthsBetween,
+    formatShortDateID,
+    getTenorRangeLabel,
+    isValidDateStr,
+  } = await import('./debtMath');
+
+  assert.equal(isValidDateStr('2026-02-28'), true);
+  assert.equal(isValidDateStr('2026-02-30'), false);
+  assert.equal(isValidDateStr('2024-02-29'), true);
+  assert.equal(isValidDateStr('invalid'), false);
+
+  // Month-end clamping: Jan 31 + 1 month -> Feb 28 (non-leap year)
+  assert.equal(calculateTenorEndDate('2026-01-31', 1), '2026-02-28');
+  assert.equal(calculateTenorEndDate('2024-01-31', 1), '2024-02-29');
+  assert.equal(calculateTenorEndDate('2026-01-15', 12), '2027-01-15');
+  assert.equal(calculateTenorEndDate('2026-02-31', 12), '');
+
+  assert.equal(calculateTenorMonthsBetween('2026-01-15', '2027-01-15'), 12);
+  assert.equal(calculateTenorMonthsBetween('2026-05-01', '2026-01-01'), 0);
+  assert.equal(formatShortDateID('2026-01-15'), '15 Jan 2026');
+
+  assert.equal(
+    getTenorRangeLabel({
+      tenorMonths: 12,
+      tenorStartDate: '2026-01-15',
+      tenorEndDate: '2027-01-15',
+    }),
+    '15 Jan 2026 – 15 Jan 2027 (12 bln)',
+  );
+  assert.equal(
+    getTenorRangeLabel({
+      tenorMonths: 0,
+      tenorStartDate: '2026-03-01',
+      tenorEndDate: '',
+    }),
+    'Mulai 1 Mar 2026',
+  );
+  assert.equal(getTenorRangeLabel({ tenorMonths: 0 }), '');
+});
+
+test('tenor dates round-trip through migration, backup normalization, CSV export, and HTML report', async () => {
+  const { buildDebtsCsv, validateAndNormalizeBackup } = await import('./exportImport');
+
+  const d = makeDebt({
+    id: 'tenor-1',
+    tenorMonths: 24,
+    tenorStartDate: '2025-12-28',
+    tenorEndDate: '2027-12-28',
+  });
+
+  const migrated = migrateDebt({
+    ...d,
+    tenorStartDate: '2025-12-28',
+    tenorEndDate: 'bad-date',
+  } as Partial<DebtItem> & Record<string, unknown>);
+  assert.equal(migrated.tenorStartDate, '2025-12-28');
+  assert.equal(migrated.tenorEndDate, '');
+
+  const normalized = validateAndNormalizeBackup({ debts: [d] });
+  assert.equal(normalized.ok, true);
+  if (normalized.ok) {
+    assert.equal(normalized.data.debts[0].tenorStartDate, '2025-12-28');
+    assert.equal(normalized.data.debts[0].tenorEndDate, '2027-12-28');
+  }
+
+  const csv = buildDebtsCsv([d]);
+  assert.ok(csv.includes('"Mulai Tenor"'));
+  assert.ok(csv.includes('"Selesai Tenor"'));
+  assert.ok(csv.includes('"2025-12-28"'));
+  assert.ok(csv.includes('"2027-12-28"'));
+
+  const report = buildPaymentPlanReportData({
+    debts: [d],
+    settings: baseSettings,
+    generatedDate: new Date('2026-05-01T00:00:00'),
+  });
+  const html = buildPaymentPlanHtmlDocument(report);
+  assert.ok(html.includes('28 Des 2025 – 28 Des 2027 (24 bln)'));
+});
+

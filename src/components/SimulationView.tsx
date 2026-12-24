@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { CheckCircle2, ChevronDown, ChevronUp, FileText, Flag } from 'lucide-react';
+import { ChevronDown, ChevronUp, FileText } from 'lucide-react';
 import {
   DailyBudgetPlan,
   DebtItem,
@@ -26,10 +26,12 @@ import {
   parseNumericInput,
 } from '../utils/debtMath';
 import { buildDebtMilestones, calculateHealthyDailyBudget } from '../utils/planningMath';
+import { PayoffMilestoneTimeline } from './PayoffMilestoneTimeline';
 
 interface SimulationViewProps {
   debts: DebtItem[];
   settings: UserSettings;
+  currentPeriodKey?: string;
   isDark?: boolean;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onOpenReport?: () => void;
@@ -38,6 +40,7 @@ interface SimulationViewProps {
 export function SimulationView({
   debts,
   settings,
+  currentPeriodKey,
   isDark = false,
   onUpdateSettings,
   onOpenReport,
@@ -633,52 +636,14 @@ export function SimulationView({
         </div>
       </section>
 
-      {/* Full Milestones Timeline */}
-      <section className="bg-white border border-[#E0E6E3] rounded-xl p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <Flag className="w-4 h-4 text-[#0F5132]" />
-          <div>
-            <h3 className="text-base font-semibold text-[#111C18]">
-              Timeline Prediksi & Milestones Pelunasan
-            </h3>
-            <p className="text-xs text-[#52635B]">
-              Tonggak pencapaian pelunasan tiap hutang hingga benar-benar bebas cicilan
-            </p>
-          </div>
-        </div>
-
-        <div className="divide-y divide-[#EEF2F0]">
-          {milestones.map((ms) => (
-            <div key={ms.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-start gap-3">
-                <CheckCircle2
-                  className={`w-4 h-4 mt-0.5 shrink-0 ${
-                    ms.reached ? 'text-[#0F5132]' : 'text-[#94A3B8]'
-                  }`}
-                />
-                <div>
-                  <p className="text-sm font-semibold text-[#111C18]">{ms.title}</p>
-                  <p className="text-xs text-[#52635B]">{ms.subtitle}</p>
-                </div>
-              </div>
-              <div className="sm:text-right pl-7 sm:pl-0 shrink-0">
-                <p
-                  className={`text-xs font-semibold ${
-                    ms.reached ? 'text-[#0F5132]' : 'text-[#111C18]'
-                  }`}
-                >
-                  {ms.targetDateLabel}
-                </p>
-                {!ms.reached && ms.monthsFromNow > 0 && (
-                  <p className="text-[11px] text-[#73847C]">
-                    {formatDurationID(ms.monthsFromNow)} dari sekarang
-                  </p>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+      {/* Full Interactive Milestones Chart & Timeline */}
+      <PayoffMilestoneTimeline
+        debts={debts}
+        comparison={comparison}
+        milestones={milestones}
+        currentPeriodKey={currentPeriodKey}
+        isDark={isDark}
+      />
 
       {/* Collapsible Amortization Schedule */}
       {comparison.accelerated.monthlySeries.length > 1 && (

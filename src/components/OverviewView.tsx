@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, CheckCircle2, Flag, MessageSquarePlus, Wallet } from 'lucide-react';
+import { ArrowRight, CheckCircle2, MessageSquarePlus, Wallet } from 'lucide-react';
 import {
   AppTab,
   ComparisonSimulation,
@@ -32,6 +32,7 @@ import {
   formatPeriodLabel,
 } from '../utils/debtMath';
 import type { SpendingSnapshot } from '../utils/planningMath';
+import { PayoffMilestoneTimeline } from './PayoffMilestoneTimeline';
 
 interface OverviewViewProps {
   debts: DebtItem[];
@@ -569,43 +570,16 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* Milestones Bebas Hutang Strip */}
-      <section className="bg-white border border-[#E0E6E3] rounded-xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div className="flex items-center gap-2">
-            <Flag className="w-4 h-4 text-[#0F5132]" />
-            <h3 className="text-base font-semibold text-[#111C18]">
-              Prediksi & Milestones Bebas Hutang
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('simulasi')}
-            className="text-xs font-medium text-[#0F5132] hover:underline whitespace-nowrap"
-          >
-            Lihat timeline lengkap
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {milestones.slice(0, 4).map((ms) => (
-            <div
-              key={ms.id}
-              className={`rounded-lg p-4 border ${
-                ms.reached
-                  ? 'bg-[#E6F2EC]/60 border-[#0F5132]/30'
-                  : 'bg-[#F9FBFA] border-[#E0E6E3]'
-              }`}
-            >
-              <p className="text-xs font-medium text-[#0F5132] mb-1">
-                {ms.reached ? 'Tercapai' : ms.targetDateLabel}
-              </p>
-              <p className="text-sm font-semibold text-[#111C18] truncate">{ms.title}</p>
-              <p className="text-xs text-[#52635B] mt-1 leading-snug">{ms.subtitle}</p>
-            </div>
-          ))}
-        </div>
-      </section>
+      {/* Compact Payoff Span Timeline & Milestones */}
+      <PayoffMilestoneTimeline
+        debts={debts}
+        comparison={comparison}
+        milestones={milestones}
+        currentPeriodKey={currentPeriodKey}
+        isDark={isDark}
+        compact
+        onViewFull={() => onNavigate('simulasi')}
+      />
 
       {/* Bottom Split: Category Breakdown + Active Debts Summary */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">

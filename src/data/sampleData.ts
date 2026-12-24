@@ -39,6 +39,22 @@ export function buildSampleWallets(ownerId = 'local-preview'): WalletItem[] {
       isDefault: true,
     },
     {
+      id: 'sample_bank_seabank',
+      ownerId,
+      name: 'SeaBank',
+      type: 'bank',
+      balance: 12000000,
+      accountHint: 'Tabungan bunga harian',
+      isDefault: false,
+      annualYieldRate: 3.5,
+      interestTaxRate: 20,
+      lastInterestDate: (() => {
+        const dt = new Date();
+        dt.setDate(dt.getDate() - 1);
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      })(),
+    },
+    {
       id: 'sample_ewallet_gopay',
       ownerId,
       name: 'GoPay',
@@ -99,6 +115,19 @@ export function buildSampleTransactions(
       txDate: yesterday,
     },
     {
+      id: 'sample_tx_interest_seabank',
+      ownerId,
+      type: 'pemasukan',
+      amount: 921,
+      category: 'Bunga Harian',
+      walletId: 'sample_bank_seabank',
+      walletName: 'SeaBank',
+      targetWalletId: '',
+      description: 'Bunga harian SeaBank (3.5% p.a. · bersih pajak)',
+      rawInput: 'bunga harian seabank 921',
+      txDate: yesterday,
+    },
+    {
       id: 'sample_tx_freelance',
       ownerId,
       type: 'pemasukan',
@@ -151,6 +180,9 @@ export function buildSampleDebts(ownerId = 'local-preview'): DebtItem[] {
       principalRemaining: 10800000,
       monthlyPayment: 950000,
       annualInterestRate: 11.5,
+      tenorMonths: 24,
+      tenorStartDate: '2025-12-28',
+      tenorEndDate: '2027-12-28',
       dueDay: 28,
       notes: 'Sisa sekitar 12 bulan cicilan.',
       status: 'aktif',
@@ -164,6 +196,9 @@ export function buildSampleDebts(ownerId = 'local-preview'): DebtItem[] {
       principalRemaining: 16500000,
       monthlyPayment: 1300000,
       annualInterestRate: 9,
+      tenorMonths: 24,
+      tenorStartDate: '2025-11-05',
+      tenorEndDate: '2027-11-05',
       dueDay: 5,
       notes: 'Potong gaji otomatis setiap awal bulan.',
       status: 'aktif',

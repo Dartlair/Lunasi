@@ -8,7 +8,7 @@ import {
   UserSettings,
   VALIDATION_LIMITS,
 } from '../types';
-import { formatIDR, formatPeriodLabel } from '../utils/debtMath';
+import { formatIDR, formatPeriodLabel, formatShortDateID, getTenorRangeLabel } from '../utils/debtMath';
 
 interface RemindersViewProps {
   reminders: DebtReminder[];
@@ -44,6 +44,7 @@ export function RemindersView({
     (r) => r.urgency === 'hari_ini' || r.urgency === 'segera',
   ).length;
   const deferredCount = reminders.filter((r) => r.urgency === 'ditunda').length;
+  const prepaidCount = reminders.filter((r) => r.urgency === 'dibayar_depan').length;
   const paidCount = reminders.filter((r) => r.isPaidThisMonth).length;
 
   const handleToggleBrowserNotify = async () => {
@@ -292,6 +293,7 @@ export function RemindersView({
             </h3>
             <p className="text-xs text-[#52635B] mt-0.5">
               Satu per satu saja — utamakan tagihan utama lebih dulu
+              {prepaidCount > 0 ? ` · ${prepaidCount} dibayar di depan` : ''}
               {deferredCount > 0 ? ` · ${deferredCount} hutang ditunda dengan tenang` : ''}
             </p>
           </div>
@@ -308,6 +310,8 @@ export function RemindersView({
               const badgeLabel =
                 r.urgency === 'lunas'
                   ? 'Sudah dibayar'
+                  : r.urgency === 'dibayar_depan'
+                  ? `Sudah dibayar di depan · mulai lagi ${formatShortDateID(r.debt.tenorStartDate) || 'bulan depan'}`
                   : r.urgency === 'ditunda'
                   ? 'Ditunda sementara · menunggu hutang utama selesai'
                   : r.urgency === 'terlambat'
@@ -319,7 +323,7 @@ export function RemindersView({
                   : `${r.daysUntilDue} hari lagi`;
 
               const textTone =
-                r.urgency === 'lunas'
+                r.urgency === 'lunas' || r.urgency === 'dibayar_depan'
                   ? 'text-[#0F5132]'
                   : r.urgency === 'ditunda'
                   ? 'text-[#52635B]'
@@ -341,6 +345,11 @@ export function RemindersView({
                       <span aria-hidden="true"> · </span>
                       <span className={`font-medium ${textTone}`}>{badgeLabel}</span>
                     </p>
+                    {getTenorRangeLabel(r.debt) && (
+                      <p className="text-[11px] text-[#73847C] font-mono tabular-nums">
+                        {getTenorRangeLabel(r.debt)}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-4">
@@ -358,12 +367,14 @@ export function RemindersView({
                         type="button"
                         onClick={() => onPayDebt(r.debt)}
                         className={`px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                          r.urgency === 'ditunda'
+                          r.urgency === 'ditunda' || r.urgency === 'dibayar_depan'
                             ? 'text-[#52635B] bg-[#EEF2F0] hover:bg-[#E0E6E3]'
                             : 'text-white bg-[#0F5132] hover:bg-[#0B3E26]'
                         }`}
                       >
-                        {r.urgency === 'ditunda' ? 'Bayar Opsional' : 'Bayar Sekarang'}
+                        {r.urgency === 'ditunda' || r.urgency === 'dibayar_depan'
+                          ? 'Bayar Opsional'
+                          : 'Bayar Sekarang'}
                       </button>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-[#0F5132] min-w-[96px] justify-end">

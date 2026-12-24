@@ -43,6 +43,14 @@ export function migrateDebt(raw: Partial<DebtItem> & Record<string, unknown>, ow
     interestType,
     adminFeeMonthly: safeNonNeg(raw.adminFeeMonthly, 0),
     tenorMonths: Math.max(0, Math.round(safeNonNeg(raw.tenorMonths, 0))),
+    tenorStartDate:
+      typeof raw.tenorStartDate === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(raw.tenorStartDate)
+        ? raw.tenorStartDate
+        : '',
+    tenorEndDate:
+      typeof raw.tenorEndDate === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(raw.tenorEndDate)
+        ? raw.tenorEndDate
+        : '',
     dueDay: clampDay(raw.dueDay, 15),
     notes: typeof raw.notes === 'string' ? raw.notes : '',
     status: rem <= 0 || raw.status === 'lunas' ? 'lunas' : 'aktif',

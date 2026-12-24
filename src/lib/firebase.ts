@@ -113,6 +113,12 @@ function sanitizeText(val: string, maxLength: number): string {
   return String(val ?? '').trim().slice(0, maxLength);
 }
 
+function sanitizeOptionalDate(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(trimmed) ? trimmed : '';
+}
+
 export function generateSafeId(prefix: string): string {
   let rand = '';
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -243,6 +249,8 @@ export async function upsertDebt(
     interestType: debt.interestType === 'flat' ? 'flat' : 'efektif',
     adminFeeMonthly: clampNumber(debt.adminFeeMonthly ?? 0, 0, 50_000_000),
     tenorMonths: clampNumber(debt.tenorMonths ?? 0, 0, 600, true),
+    tenorStartDate: sanitizeOptionalDate(debt.tenorStartDate),
+    tenorEndDate: sanitizeOptionalDate(debt.tenorEndDate),
     dueDay: clampNumber(debt.dueDay, VALIDATION_LIMITS.minDueDay, VALIDATION_LIMITS.maxDueDay, true),
     notes: sanitizeText(debt.notes, VALIDATION_LIMITS.maxDebtNotesLength),
     status: remaining <= 0 ? 'lunas' : debt.status,
@@ -308,6 +316,7 @@ export async function fetchUserPayments(uid: string): Promise<PaymentRecord[]> {
 export async function recordDebtPayment(
   uid: string,
   payment: Omit<PaymentRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  options?: { skipDebtDeduction?: boolean },
 ): Promise<{ payment: PaymentRecord; updatedDebtRemaining: number; linkedTx?: TransactionRecord; updatedWalletBalance?: number }> {
   const paymentId = generateSafeId('pay');
   const linkedTxId = payment.walletId ? generateSafeId('tx') : '';
@@ -315,6 +324,7 @@ export async function recordDebtPayment(
   const amountPaid = clampNumber(payment.amountPaid, 1, VALIDATION_LIMITS.maxPrincipal);
   const extraAmount = clampNumber(payment.extraAmount, 0, VALIDATION_LIMITS.maxPrincipal);
   const totalOut = amountPaid + extraAmount;
+  const skipDebtDeduction = Boolean(options?.skipDebtDeduction);
 
   try {
     const result = await runTransaction(db, async (tx) => {
@@ -324,11 +334,18 @@ export async function recordDebtPayment(
         throw new Error('Data hutang tidak ditemukan.');
       }
       const debtData = debtSnap.data() as DebtItem;
-      const newRemaining = clampNumber(
-        (debtData.principalRemaining ?? 0) - totalOut,
+      const currentRemaining = clampNumber(
+        debtData.principalRemaining ?? 0,
         0,
         VALIDATION_LIMITS.maxPrincipal,
       );
+      const newRemaining = skipDebtDeduction
+        ? currentRemaining
+        : clampNumber(
+            currentRemaining - totalOut,
+            0,
+            VALIDATION_LIMITS.maxPrincipal,
+          );
 
       let walletName = '';
       let updatedWalletBalance: number | undefined;
@@ -370,11 +387,13 @@ export async function recordDebtPayment(
         updatedAt: serverTimestamp(),
       });
 
-      tx.update(debtRef, {
-        principalRemaining: newRemaining,
-        status: newRemaining <= 0 ? 'lunas' : 'aktif',
-        updatedAt: serverTimestamp(),
-      });
+      if (!skipDebtDeduction) {
+        tx.update(debtRef, {
+          principalRemaining: newRemaining,
+          status: newRemaining <= 0 ? 'lunas' : 'aktif',
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       let linkedTx: TransactionRecord | undefined;
       if (payment.walletId && linkedTxId) {
@@ -453,14 +472,19 @@ export async function removePaymentAndRestoreDebt(
         : null;
       const walletSnap = walletRef ? await tx.get(walletRef) : null;
 
-      const restoredDebtBalance = clampNumber(
-        Math.min(originalDebtBal, currentDebtBal + totalOut),
-        0,
-        VALIDATION_LIMITS.maxPrincipal,
-      );
+      const wasNoDeduct =
+        typeof existingPay.note === 'string' && existingPay.note.includes('[Tanpa potong sisa]');
+
+      const restoredDebtBalance = wasNoDeduct
+        ? clampNumber(currentDebtBal, 0, VALIDATION_LIMITS.maxPrincipal)
+        : clampNumber(
+            Math.min(originalDebtBal, currentDebtBal + totalOut),
+            0,
+            VALIDATION_LIMITS.maxPrincipal,
+          );
 
       tx.delete(paymentRef);
-      if (debtSnap.exists()) {
+      if (debtSnap.exists() && !wasNoDeduct) {
         tx.update(debtRef, {
           principalRemaining: restoredDebtBalance,
           status: restoredDebtBalance <= 0 ? 'lunas' : 'aktif',
@@ -527,6 +551,9 @@ export async function upsertWallet(
     balance: clampNumber(wallet.balance, 0, VALIDATION_LIMITS.maxPrincipal),
     accountHint: sanitizeText(wallet.accountHint, VALIDATION_LIMITS.maxWalletHintLength),
     isDefault: Boolean(wallet.isDefault),
+    annualYieldRate: clampNumber(wallet.annualYieldRate ?? 0, 0, 50),
+    interestTaxRate: clampNumber(wallet.interestTaxRate ?? 20, 0, 50),
+    lastInterestDate: sanitizeOptionalDate(wallet.lastInterestDate),
   };
 
   try {
@@ -581,6 +608,7 @@ export async function fetchUserTransactions(uid: string): Promise<TransactionRec
 export async function createTransactionWithWalletSync(
   uid: string,
   input: Omit<TransactionRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  options?: { markInterestDate?: string },
 ): Promise<{
   transaction: TransactionRecord;
   sourceNewBalance: number;
@@ -635,10 +663,19 @@ export async function createTransactionWithWalletSync(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      tx.update(srcRef, {
-        balance: sourceNewBalance,
-        updatedAt: serverTimestamp(),
-      });
+      const safeMarkInterestDate = sanitizeOptionalDate(options?.markInterestDate);
+      if (safeMarkInterestDate && payload.type === 'pemasukan') {
+        tx.update(srcRef, {
+          balance: sourceNewBalance,
+          lastInterestDate: safeMarkInterestDate,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(srcRef, {
+          balance: sourceNewBalance,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       let targetNewBalance: number | undefined;
       if (targetRef && targetSnap?.exists()) {
@@ -828,6 +865,8 @@ export async function seedSampleDataForUser(
         interestType: d.interestType === 'flat' ? 'flat' : 'efektif',
         adminFeeMonthly: clampNumber(d.adminFeeMonthly ?? 0, 0, 50_000_000),
         tenorMonths: clampNumber(d.tenorMonths ?? 0, 0, 600, true),
+        tenorStartDate: sanitizeOptionalDate(d.tenorStartDate),
+        tenorEndDate: sanitizeOptionalDate(d.tenorEndDate),
         dueDay: clampNumber(d.dueDay, 1, 31, true),
         notes: sanitizeText(d.notes, VALIDATION_LIMITS.maxDebtNotesLength),
         status: d.principalRemaining <= 0 ? 'lunas' : d.status,
@@ -837,7 +876,7 @@ export async function seedSampleDataForUser(
         updatedAt: serverTimestamp(),
       });
     }
-    for (const w of sampleWallets.slice(0, 3)) {
+    for (const w of sampleWallets.slice(0, 5)) {
       const id = generateSafeId('wal');
       batch.set(doc(db, 'users', uid, 'wallets', id), {
         ownerId: uid,
@@ -846,6 +885,9 @@ export async function seedSampleDataForUser(
         balance: clampNumber(w.balance, 0, VALIDATION_LIMITS.maxPrincipal),
         accountHint: sanitizeText(w.accountHint, VALIDATION_LIMITS.maxWalletHintLength),
         isDefault: Boolean(w.isDefault),
+        annualYieldRate: clampNumber(w.annualYieldRate ?? 0, 0, 50),
+        interestTaxRate: clampNumber(w.interestTaxRate ?? 20, 0, 50),
+        lastInterestDate: sanitizeOptionalDate(w.lastInterestDate),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -881,6 +923,9 @@ export async function importUserBackup(
         balance: w.balance,
         accountHint: w.accountHint,
         isDefault: w.isDefault,
+        annualYieldRate: clampNumber(w.annualYieldRate ?? 0, 0, 50),
+        interestTaxRate: clampNumber(w.interestTaxRate ?? 20, 0, 50),
+        lastInterestDate: sanitizeOptionalDate(w.lastInterestDate),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -897,6 +942,8 @@ export async function importUserBackup(
         interestType: d.interestType ?? 'efektif',
         adminFeeMonthly: d.adminFeeMonthly ?? 0,
         tenorMonths: d.tenorMonths ?? 0,
+        tenorStartDate: sanitizeOptionalDate(d.tenorStartDate),
+        tenorEndDate: sanitizeOptionalDate(d.tenorEndDate),
         dueDay: d.dueDay,
         notes: d.notes,
         status: d.status,
@@ -1073,6 +1120,9 @@ export async function completeOnboardingSetup(
           balance: clampNumber(w.balance, 0, VALIDATION_LIMITS.maxPrincipal),
           accountHint: sanitizeText(w.accountHint, VALIDATION_LIMITS.maxWalletHintLength),
           isDefault: Boolean(w.isDefault),
+          annualYieldRate: clampNumber(w.annualYieldRate ?? 0, 0, 50),
+          interestTaxRate: clampNumber(w.interestTaxRate ?? 20, 0, 50),
+          lastInterestDate: sanitizeOptionalDate(w.lastInterestDate),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1092,6 +1142,8 @@ export async function completeOnboardingSetup(
           interestType: d.interestType === 'flat' ? 'flat' : 'efektif',
           adminFeeMonthly: clampNumber(d.adminFeeMonthly ?? 0, 0, 50_000_000),
           tenorMonths: clampNumber(d.tenorMonths ?? 0, 0, 600, true),
+          tenorStartDate: sanitizeOptionalDate(d.tenorStartDate),
+          tenorEndDate: sanitizeOptionalDate(d.tenorEndDate),
           dueDay: clampNumber(d.dueDay, 1, 31, true),
           notes: sanitizeText(d.notes, VALIDATION_LIMITS.maxDebtNotesLength),
           status: rem <= 0 ? 'lunas' : d.status,

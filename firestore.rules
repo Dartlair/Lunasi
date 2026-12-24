@@ -231,6 +231,8 @@ service cloud.firestore {
           'interestType',
           'adminFeeMonthly',
           'tenorMonths',
+          'tenorStartDate',
+          'tenorEndDate',
           'dueDay',
           'notes',
           'status',
@@ -253,6 +255,8 @@ service cloud.firestore {
         (!('interestType' in data) || isValidInterestType(data.interestType)) &&
         (!('adminFeeMonthly' in data) || isValidMoney(data.adminFeeMonthly, 0, 50000000)) &&
         (!('tenorMonths' in data) || (data.tenorMonths is int && data.tenorMonths >= 0 && data.tenorMonths <= 600)) &&
+        (!('tenorStartDate' in data) || (data.tenorStartDate is string && (data.tenorStartDate == '' || isValidDateStr(data.tenorStartDate)))) &&
+        (!('tenorEndDate' in data) || (data.tenorEndDate is string && (data.tenorEndDate == '' || isValidDateStr(data.tenorEndDate)))) &&
         data.dueDay is int &&
         data.dueDay >= 1 &&
         data.dueDay <= 31 &&
@@ -329,6 +333,9 @@ service cloud.firestore {
           'balance',
           'accountHint',
           'isDefault',
+          'annualYieldRate',
+          'interestTaxRate',
+          'lastInterestDate',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -343,6 +350,9 @@ service cloud.firestore {
         data.accountHint is string &&
         data.accountHint.size() <= 40 &&
         data.isDefault is bool &&
+        (!('annualYieldRate' in data) || isValidMoney(data.annualYieldRate, 0, 50)) &&
+        (!('interestTaxRate' in data) || isValidMoney(data.interestTaxRate, 0, 50)) &&
+        (!('lastInterestDate' in data) || (data.lastInterestDate is string && (data.lastInterestDate == '' || isValidDateStr(data.lastInterestDate)))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -472,6 +482,8 @@ service cloud.firestore {
               'interestType',
               'adminFeeMonthly',
               'tenorMonths',
+              'tenorStartDate',
+              'tenorEndDate',
               'dueDay',
               'notes',
               'status',
@@ -537,6 +549,14 @@ service cloud.firestore {
               'balance',
               'accountHint',
               'isDefault',
+              'annualYieldRate',
+              'interestTaxRate',
+              'lastInterestDate',
+              'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance',
+              'lastInterestDate',
               'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([

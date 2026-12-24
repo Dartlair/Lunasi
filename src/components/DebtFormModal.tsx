@@ -9,13 +9,19 @@ import {
   VALIDATION_LIMITS,
 } from '../types';
 import {
+  calculateTenorEndDate,
+  calculateTenorMonthsBetween,
   formatIDR,
   InterestRatePeriod,
+  isValidDateStr,
   parseDecimalRateInput,
   parseNumericInput,
   toAnnualInterestRate,
   toMonthlyInterestRate,
 } from '../utils/debtMath';
+import { useBackdropClose } from '../hooks/useBackdropClose';
+import { AutoCalcApplyPayload, LoanAutoCalcPanel } from './LoanAutoCalcPanel';
+import { getLoanProviderPreset, LOAN_PROVIDERS } from '../utils/loanCalculator';
 
 interface DebtFormModalProps {
   open: boolean;
@@ -53,12 +59,15 @@ export function DebtFormModal({
   const [interestType, setInterestType] = useState<InterestType>('efektif');
   const [adminFeeMonthly, setAdminFeeMonthly] = useState('0');
   const [tenorMonths, setTenorMonths] = useState('');
+  const [tenorStartDate, setTenorStartDate] = useState('');
+  const [tenorEndDate, setTenorEndDate] = useState('');
   const [dueDay, setDueDay] = useState('15');
   const [notes, setNotes] = useState('');
   const [paymentPriority, setPaymentPriority] = useState<DebtPaymentPriority>('utama');
   const [deferredReason, setDeferredReason] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const backdropClose = useBackdropClose(onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -73,6 +82,8 @@ export function DebtFormModal({
       setInterestType(editingDebt.interestType === 'flat' ? 'flat' : 'efektif');
       setAdminFeeMonthly(String(Math.round(editingDebt.adminFeeMonthly ?? 0)));
       setTenorMonths(editingDebt.tenorMonths ? String(editingDebt.tenorMonths) : '');
+      setTenorStartDate(editingDebt.tenorStartDate ?? '');
+      setTenorEndDate(editingDebt.tenorEndDate ?? '');
       setDueDay(String(editingDebt.dueDay));
       setNotes(editingDebt.notes);
       setPaymentPriority(editingDebt.paymentPriority === 'ditunda' ? 'ditunda' : 'utama');
@@ -88,6 +99,8 @@ export function DebtFormModal({
       setInterestType('efektif');
       setAdminFeeMonthly('0');
       setTenorMonths('');
+      setTenorStartDate('');
+      setTenorEndDate('');
       setDueDay('15');
       setNotes('');
       setPaymentPriority('utama');
@@ -109,6 +122,53 @@ export function DebtFormModal({
       setInterestRateInput(String(converted));
     }
     setRatePeriod(nextPeriod);
+    setError('');
+  };
+
+  const handleApplyAutoCalc = (payload: AutoCalcApplyPayload, isAuto: boolean) => {
+    const { result, suggestedNamePrefix, category: nextCat, interestType: nextType, monthlyRatePct, tenorMonths: nextTenor } = payload;
+    if (!result.valid) return;
+
+    setCategory(nextCat);
+    setPrincipalOriginal(String(result.principalOriginal));
+    setPrincipalRemaining(String(result.principalRemaining));
+    setMonthlyPayment(String(result.monthlyPayment));
+    setRatePeriod('bulanan');
+    setInterestRateInput(String(Math.round(monthlyRatePct * 100) / 100).replace('.', ','));
+    setInterestType(nextType);
+    setAdminFeeMonthly(String(result.monthlyServiceFeeRp));
+    if (nextTenor > 0) {
+      setTenorMonths(String(nextTenor));
+      setTenorStartDate((curStart) => {
+        if (curStart) {
+          const end = calculateTenorEndDate(curStart, nextTenor);
+          if (end) setTenorEndDate(end);
+        }
+        return curStart;
+      });
+    }
+    if (suggestedNamePrefix) {
+      const knownPrefixes = LOAN_PROVIDERS.map((p) => p.defaultNamePrefix).filter(Boolean);
+      setName((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed || knownPrefixes.includes(trimmed)) {
+          return suggestedNamePrefix;
+        }
+        return prev;
+      });
+    }
+    if (!isAuto) {
+      const preset = getLoanProviderPreset(payload.providerId);
+      setNotes((prev) => {
+        if (prev.trim()) return prev;
+        if (payload.providerId === 'custom') return prev;
+        const parts = [`Skema ${preset.label}`];
+        if (result.upfrontFeeRp > 0) {
+          parts.push(`admin awal ${formatIDR(result.upfrontFeeRp)} (dana cair ${formatIDR(result.disbursedAmount)})`);
+        }
+        return parts.join(' · ').slice(0, VALIDATION_LIMITS.maxDebtNotesLength);
+      });
+    }
     setError('');
   };
 
@@ -154,6 +214,28 @@ export function DebtFormModal({
       setError('Tanggal jatuh tempo harus antara tanggal 1 sampai 31.');
       return;
     }
+    const cleanStartDate = tenorStartDate.trim();
+    const cleanEndDate = tenorEndDate.trim();
+    if (cleanStartDate && !isValidDateStr(cleanStartDate)) {
+      setError('Tanggal mulai tenor tidak valid.');
+      return;
+    }
+    if (cleanEndDate && !isValidDateStr(cleanEndDate)) {
+      setError('Tanggal selesai tenor tidak valid.');
+      return;
+    }
+    if (cleanStartDate && cleanEndDate && cleanEndDate < cleanStartDate) {
+      setError('Tanggal selesai tenor tidak boleh lebih awal dari tanggal mulai tenor.');
+      return;
+    }
+
+    const parsedTenorMonths = Math.min(600, Math.max(0, Math.round(parseNumericInput(tenorMonths))));
+    const finalTenorMonths =
+      parsedTenorMonths > 0
+        ? parsedTenorMonths
+        : cleanStartDate && cleanEndDate
+        ? calculateTenorMonthsBetween(cleanStartDate, cleanEndDate)
+        : 0;
 
     setError('');
     setSaving(true);
@@ -169,7 +251,9 @@ export function DebtFormModal({
           annualInterestRate: annualRateNum,
           interestType,
           adminFeeMonthly: parseNumericInput(adminFeeMonthly),
-          tenorMonths: Math.min(600, Math.max(0, Math.round(parseNumericInput(tenorMonths)))),
+          tenorMonths: finalTenorMonths,
+          tenorStartDate: cleanStartDate,
+          tenorEndDate: cleanEndDate,
           dueDay: dueNum,
           notes: notes.trim().slice(0, VALIDATION_LIMITS.maxDebtNotesLength),
           status: remNum <= 0 ? 'lunas' : 'aktif',
@@ -213,9 +297,7 @@ export function DebtFormModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="debt-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropClose}
     >
       <div className="w-full max-w-lg bg-white border border-[#E0E6E3] rounded-xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E0E6E3]">
@@ -241,6 +323,14 @@ export function DebtFormModal({
               {error}
             </div>
           )}
+
+          <LoanAutoCalcPanel
+            key={editingDebt ? `edit-${editingDebt.id}` : 'new-debt'}
+            defaultOpen={!editingDebt}
+            defaultAutoApply={!editingDebt}
+            tenorStartDate={tenorStartDate}
+            onApply={handleApplyAutoCalc}
+          />
 
           <div>
             <label htmlFor="debt-name" className="block text-sm font-medium text-[#111C18] mb-1.5">
@@ -325,7 +415,11 @@ export function DebtFormModal({
                 className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#0F5132]/20 focus:border-[#0F5132]"
               />
               <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[#73847C]">
-                <span>Untuk menghitung progres pelunasan</span>
+                <span>
+                  {origForInterest > 0 && remPreview >= 0 && origForInterest >= remPreview
+                    ? `Progres lunas: ${Math.round(((origForInterest - remPreview) / origForInterest) * 100)}%`
+                    : 'Untuk menghitung progres pelunasan'}
+                </span>
                 {remPreview > 0 && principalOriginal !== principalRemaining && (
                   <button
                     type="button"
@@ -483,8 +577,62 @@ export function DebtFormModal({
                 type="text"
                 inputMode="numeric"
                 value={tenorMonths}
-                onChange={(e) => setTenorMonths(e.target.value.replace(/[^\d]/g, ''))}
+                onChange={(e) => {
+                  const cleaned = e.target.value.replace(/[^\d]/g, '');
+                  setTenorMonths(cleaned);
+                  const m = Math.min(600, Math.max(0, Math.round(parseNumericInput(cleaned))));
+                  if (tenorStartDate && m > 0) {
+                    const computedEnd = calculateTenorEndDate(tenorStartDate, m);
+                    if (computedEnd) setTenorEndDate(computedEnd);
+                  }
+                }}
                 placeholder="12"
+                className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="debt-tenor-start" className="block text-xs font-medium text-[#111C18] mb-1">
+                Tanggal Mulai Tenor (opsional)
+              </label>
+              <input
+                id="debt-tenor-start"
+                type="date"
+                value={tenorStartDate}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setTenorStartDate(nextStart);
+                  const m = Math.min(600, Math.max(0, Math.round(parseNumericInput(tenorMonths))));
+                  if (nextStart && m > 0) {
+                    const computedEnd = calculateTenorEndDate(nextStart, m);
+                    if (computedEnd) setTenorEndDate(computedEnd);
+                  } else if (nextStart && tenorEndDate && tenorEndDate >= nextStart) {
+                    const diffM = calculateTenorMonthsBetween(nextStart, tenorEndDate);
+                    if (diffM > 0) setTenorMonths(String(diffM));
+                  }
+                }}
+                className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18]"
+              />
+            </div>
+            <div>
+              <label htmlFor="debt-tenor-end" className="block text-xs font-medium text-[#111C18] mb-1">
+                Tanggal Selesai Tenor (opsional)
+              </label>
+              <input
+                id="debt-tenor-end"
+                type="date"
+                value={tenorEndDate}
+                min={tenorStartDate || undefined}
+                onChange={(e) => {
+                  const nextEnd = e.target.value;
+                  setTenorEndDate(nextEnd);
+                  if (tenorStartDate && nextEnd && nextEnd >= tenorStartDate) {
+                    const diffM = calculateTenorMonthsBetween(tenorStartDate, nextEnd);
+                    if (diffM > 0) setTenorMonths(String(diffM));
+                  }
+                }}
                 className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18]"
               />
             </div>

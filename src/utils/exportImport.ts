@@ -119,6 +119,14 @@ export function validateAndNormalizeBackup(raw: unknown): {
       interestType,
       adminFeeMonthly: safeNum(d.adminFeeMonthly, 0, 50_000_000, 0),
       tenorMonths: safeNum(d.tenorMonths, 0, 600, 0, true),
+      tenorStartDate:
+        typeof d.tenorStartDate === 'string' && VALIDATION_LIMITS.datePattern.test(d.tenorStartDate.trim())
+          ? d.tenorStartDate.trim()
+          : '',
+      tenorEndDate:
+        typeof d.tenorEndDate === 'string' && VALIDATION_LIMITS.datePattern.test(d.tenorEndDate.trim())
+          ? d.tenorEndDate.trim()
+          : '',
       dueDay: safeNum(d.dueDay, 1, 31, 15, true),
       notes: safeStr(d.notes, VALIDATION_LIMITS.maxDebtNotesLength),
       status: rem <= 0 || d.status === 'lunas' ? 'lunas' : 'aktif',
@@ -146,6 +154,12 @@ export function validateAndNormalizeBackup(raw: unknown): {
       balance: safeNum(w.balance, 0, VALIDATION_LIMITS.maxPrincipal, 0),
       accountHint: safeStr(w.accountHint, VALIDATION_LIMITS.maxWalletHintLength),
       isDefault: Boolean(w.isDefault),
+      annualYieldRate: safeNum(w.annualYieldRate, 0, 50, 0),
+      interestTaxRate: safeNum(w.interestTaxRate, 0, 50, 20),
+      lastInterestDate:
+        typeof w.lastInterestDate === 'string' && VALIDATION_LIMITS.datePattern.test(w.lastInterestDate.trim())
+          ? w.lastInterestDate.trim()
+          : '',
     });
   });
 
@@ -288,6 +302,9 @@ export function buildDebtsCsv(debts: DebtItem[]): string {
     'Sisa Pokok (Rp)',
     'Cicilan/Bln (Rp)',
     'Jatuh Tempo (Tgl)',
+    'Tenor (Bln)',
+    'Mulai Tenor',
+    'Selesai Tenor',
     'Prioritas',
     'Status',
     'Catatan',
@@ -306,6 +323,9 @@ export function buildDebtsCsv(debts: DebtItem[]): string {
       Math.round(d.principalRemaining),
       Math.round(d.monthlyPayment),
       d.dueDay,
+      d.tenorMonths ?? 0,
+      d.tenorStartDate ?? '',
+      d.tenorEndDate ?? '',
       d.paymentPriority === 'ditunda' ? 'ditunda' : 'utama',
       d.status,
       d.notes,
