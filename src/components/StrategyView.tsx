@@ -253,6 +253,47 @@ export function StrategyView({
           </button>
         </div>
       </section>
+
+      {/* Provider-specific Payment Strategy Rules */}
+      <section className="bg-white border border-[#E0E6E3] rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-[#111C18]">
+              Aturan Strategi per Penyedia Pinjaman
+            </h3>
+            <p className="text-xs text-[#52635B] mt-0.5">
+              Sesuaikan cara percepatan agar tidak bertabrakan dengan batas pembayaran di masing-masing aplikasi.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('simulasi')}
+            className="px-3.5 py-2 text-xs font-medium text-[#0F5132] bg-[#E6F2EC] hover:bg-[#D4E9DE] rounded-lg whitespace-nowrap shrink-0"
+          >
+            Simulasikan di Bayar Awal
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-[#F9FBFA] border border-[#E0E6E3] rounded-lg p-4 space-y-1.5">
+            <p className="text-sm font-semibold text-[#111C18]">
+              SeaBank Pinjam · 1× / Bulan atau Lunas Total
+            </p>
+            <p className="text-xs text-[#52635B] leading-relaxed">
+              Tidak bisa bayar dobel atau cicilan parsial di bulan yang sama. Bayar 1× cicilan normal sesuai jadwal, lalu kumpulkan dana ekstra di tabungan terpisah (bisa manfaatkan bunga harian) sampai cukup untuk <strong>pelunasan total</strong> sekaligus.
+            </p>
+          </div>
+
+          <div className="bg-[#F9FBFA] border border-[#E0E6E3] rounded-lg p-4 space-y-1.5">
+            <p className="text-sm font-semibold text-[#111C18]">
+              SPinjam · Bayar Beberapa Bulan Sekaligus
+            </p>
+            <p className="text-xs text-[#52635B] leading-relaxed">
+              Mendukung pembayaran di depan dalam kelipatan cicilan bulanan (2×, 3×, dst.). Jadikan target utama saat ada sisa gaji atau bonus agar jadwal bulan berikutnya lebih ringan dan aman.
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

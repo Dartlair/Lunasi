@@ -1,5 +1,6 @@
 import { DebtItem } from '../types';
 import { formatPeriodLabel, shiftPeriodKey, simulatePayoff, toPeriodKey } from './debtMath';
+import { EarlyPaymentRule, resolveEarlyPaymentRule } from './paymentRules';
 
 export type AlternatingMode = 'single_rotate' | 'split_rotate' | 'priority_fill';
 
@@ -14,6 +15,10 @@ export interface AlternatingPrepayConfig {
   mode: AlternatingMode;
   /** Optional target extra/early payment per month; always clamped <= safe cap */
   customExtraCap?: number | null;
+  /** Enforce real-world provider rules (SeaBank: 1x/mo or full payoff; SPinjam: multi-month multiples) */
+  enforceProviderRules?: boolean;
+  /** Optional per-debt override for EarlyPaymentRule */
+  paymentRuleOverrides?: Record<string, EarlyPaymentRule>;
   maxMonths?: number;
   referenceDate?: Date;
 }
@@ -24,6 +29,8 @@ export interface AlternatingAllocation {
   amount: number;
   monthsAheadEquivalent: number;
   paidOffThisMonth: boolean;
+  paymentKind?: 'normal' | 'multi_month' | 'full_payoff';
+  installmentMultiple?: number;
 }
 
 export interface AlternatingMonthRow {
@@ -35,6 +42,9 @@ export interface AlternatingMonthRow {
   savingsOutflow: number;
   minimumPaymentTotal: number;
   earlyPaymentTotal: number;
+  sinkingFundContribution: number;
+  sinkingFundBalance: number;
+  sinkingFundTargetName: string;
   totalDebtOutflow: number;
   totalOutflow: number;
   remainingCash: number;
@@ -67,6 +77,8 @@ export interface AlternatingPrepayResult {
   lowestRemainingCash: number;
   neverExceedsIncome: boolean;
   shortfallMonthsCount: number;
+  sinkingFundPeak: number;
+  providerRulesApplied: boolean;
   debtFreeOrder: { debtId: string; debtName: string; monthIndex: number; label: string }[];
   selectedDebtCount: number;
 }
@@ -82,6 +94,7 @@ interface WorkingDebt {
   interestType: 'efektif' | 'flat';
   isDeferred: boolean;
   startPeriodKey: string;
+  paymentRule: EarlyPaymentRule;
   paidOffMonth: number | null;
 }
 
@@ -151,12 +164,15 @@ export function simulateAlternatingPrepay(
       lowestRemainingCash: maxDebtBudget,
       neverExceedsIncome: effectiveEssentials + effectiveSavings <= totalIncome,
       shortfallMonthsCount: effectiveEssentials + effectiveSavings > totalIncome ? 1 : 0,
+      sinkingFundPeak: 0,
+      providerRulesApplied: Boolean(config.enforceProviderRules),
       debtFreeOrder: [],
       selectedDebtCount: 0,
     };
   }
 
   const maxPrepaidPausePeriod = shiftPeriodKey(basePeriod, 24);
+  const enforceRules = Boolean(config.enforceProviderRules);
   const working: WorkingDebt[] = activeDebts.map((d) => ({
     id: d.id,
     name: d.name,
@@ -168,6 +184,9 @@ export function simulateAlternatingPrepay(
     interestType: d.interestType === 'flat' ? 'flat' : 'efektif',
     isDeferred: d.paymentPriority === 'ditunda',
     startPeriodKey: getStartPeriodKey(d),
+    paymentRule: enforceRules
+      ? resolveEarlyPaymentRule(d, config.paymentRuleOverrides)
+      : 'flexible',
     paidOffMonth: null,
   }));
 
@@ -203,6 +222,8 @@ export function simulateAlternatingPrepay(
   let lowestRemainingCash = Number.POSITIVE_INFINITY;
   let neverExceedsIncome = true;
   let shortfallMonthsCount = 0;
+  let sinkingFundBalance = 0;
+  let sinkingFundPeak = 0;
   let rotationCursor = 0;
 
   for (let monthIndex = 1; monthIndex <= maxMonths; monthIndex++) {
@@ -273,30 +294,39 @@ export function simulateAlternatingPrepay(
 
     const allocationsMap = new Map<string, AlternatingAllocation>();
     let earlyPaidTotal = 0;
+    let usedFromSinkingFund = 0;
+    let sinkingFundContribution = 0;
+    let sinkingFundTargetName = '';
     let remainingBudget = targetEarlyBudget;
 
-    const applyEarly = (target: WorkingDebt, amount: number) => {
-      if (amount <= 0.5 || target.balance <= 0.5) return 0;
-      const pay = Math.min(target.balance, amount);
-      target.balance -= pay;
-      earlyPaidTotal += pay;
-      remainingBudget = Math.max(0, remainingBudget - pay);
-
-      let paidOffThisMonth = false;
+    const recordDebtPaidOff = (target: WorkingDebt) => {
       if (target.balance <= 0.5 && target.paidOffMonth === null) {
         target.balance = 0;
         target.paidOffMonth = monthIndex;
-        paidOffThisMonth = true;
         debtFreeOrder.push({
           debtId: target.id,
           debtName: target.name,
           monthIndex,
           label,
         });
+        return true;
       }
+      return false;
+    };
 
+    const upsertAllocation = (
+      target: WorkingDebt,
+      pay: number,
+      paidOffThisMonth: boolean,
+      paymentKind: AlternatingAllocation['paymentKind'],
+      installmentMultiple?: number,
+    ) => {
       const prev = allocationsMap.get(target.id);
       const totalAllocated = (prev?.amount ?? 0) + pay;
+      const mergedMultiple =
+        installmentMultiple != null
+          ? (prev?.installmentMultiple ?? 0) + installmentMultiple
+          : prev?.installmentMultiple;
       allocationsMap.set(target.id, {
         debtId: target.id,
         debtName: target.name,
@@ -304,51 +334,218 @@ export function simulateAlternatingPrepay(
         monthsAheadEquivalent:
           target.minPayment > 0 ? Number((totalAllocated / target.minPayment).toFixed(1)) : 0,
         paidOffThisMonth: paidOffThisMonth || Boolean(prev?.paidOffThisMonth),
+        paymentKind:
+          paymentKind === 'full_payoff' || prev?.paymentKind === 'full_payoff'
+            ? 'full_payoff'
+            : paymentKind ?? prev?.paymentKind ?? 'normal',
+        installmentMultiple: mergedMultiple,
       });
+    };
+
+    const applyEarly = (target: WorkingDebt, amount: number): number => {
+      if (amount <= 0.5 || target.balance <= 0.5) return 0;
+
+      // Full payoff check for `monthly_or_full` (SeaBank Pinjam: NO partial double payments!)
+      if (enforceRules && target.paymentRule === 'monthly_or_full') {
+        const totalAvailableForFull = sinkingFundBalance + remainingBudget;
+        if (totalAvailableForFull + 0.5 >= target.balance) {
+          const pay = target.balance;
+          const fromSink = Math.min(sinkingFundBalance, pay);
+          const fromBudget = Math.max(0, pay - fromSink);
+          sinkingFundBalance = Math.max(0, sinkingFundBalance - fromSink);
+          usedFromSinkingFund += fromSink;
+          remainingBudget = Math.max(0, remainingBudget - fromBudget);
+          target.balance -= pay;
+          earlyPaidTotal += pay;
+          const paidOffThisMonth = recordDebtPaidOff(target);
+          upsertAllocation(target, pay, paidOffThisMonth, 'full_payoff');
+          return pay;
+        }
+        return 0;
+      }
+
+      // Multi-month installment rule for `multi_month` (SPinjam: integer multiples or full payoff)
+      if (enforceRules && target.paymentRule === 'multi_month') {
+        const effectiveCap = Math.min(amount, remainingBudget);
+        if (effectiveCap + 0.5 >= target.balance) {
+          const pay = target.balance;
+          target.balance -= pay;
+          earlyPaidTotal += pay;
+          remainingBudget = Math.max(0, remainingBudget - pay);
+          const paidOffThisMonth = recordDebtPaidOff(target);
+          upsertAllocation(target, pay, paidOffThisMonth, 'full_payoff');
+          return pay;
+        }
+        if (target.minPayment > 0 && effectiveCap >= target.minPayment) {
+          const count = Math.floor(effectiveCap / target.minPayment);
+          const pay = Math.min(target.balance, count * target.minPayment);
+          if (count <= 0 || pay <= 0.5) return 0;
+          target.balance -= pay;
+          earlyPaidTotal += pay;
+          remainingBudget = Math.max(0, remainingBudget - pay);
+          const paidOffThisMonth = recordDebtPaidOff(target);
+          upsertAllocation(
+            target,
+            pay,
+            paidOffThisMonth,
+            paidOffThisMonth ? 'full_payoff' : 'multi_month',
+            count,
+          );
+          return pay;
+        }
+        return 0;
+      }
+
+      // Flexible: arbitrary extra amount
+      const pay = Math.min(target.balance, amount, remainingBudget);
+      if (pay <= 0.5) return 0;
+      target.balance -= pay;
+      earlyPaidTotal += pay;
+      remainingBudget = Math.max(0, remainingBudget - pay);
+      const paidOffThisMonth = recordDebtPaidOff(target);
+      upsertAllocation(
+        target,
+        pay,
+        paidOffThisMonth,
+        paidOffThisMonth ? 'full_payoff' : 'normal',
+      );
       return pay;
     };
 
-    if (remainingBudget > 0.5 && eligibleRotation.length > 0) {
-      if (config.mode === 'priority_fill') {
-        // Fill sequentially in user's chosen order
-        for (const debt of eligibleRotation) {
-          if (remainingBudget <= 0.5) break;
-          applyEarly(debt, remainingBudget);
-        }
-      } else if (config.mode === 'split_rotate' && eligibleRotation.length >= 2) {
-        // Split evenly across 2 alternating debts each month, then roll excess over
-        const firstIdx = rotationCursor % eligibleRotation.length;
-        const secondIdx = (rotationCursor + 1) % eligibleRotation.length;
-        const first = eligibleRotation[firstIdx];
-        const second = eligibleRotation[secondIdx];
-        const half = Math.floor(remainingBudget / 2);
+    const parkInSinkingFund = (amount: number, targetName: string) => {
+      const safe = Math.min(amount, remainingBudget);
+      if (safe <= 0.5) return;
+      sinkingFundBalance += safe;
+      sinkingFundContribution += safe;
+      sinkingFundTargetName = targetName;
+      remainingBudget = Math.max(0, remainingBudget - safe);
+    };
 
-        applyEarly(first, half);
-        applyEarly(second, remainingBudget > half ? Math.min(half, remainingBudget) : remainingBudget);
+    const monthlyFullTargets = eligibleRotation.filter(
+      (w) => w.paymentRule === 'monthly_or_full' && w.balance > 0.5,
+    );
 
-        // Roll over any unused budget to remaining eligible debts
-        if (remainingBudget > 0.5) {
-          for (let offset = 0; offset < eligibleRotation.length; offset++) {
-            if (remainingBudget <= 0.5) break;
-            const candidate = eligibleRotation[(firstIdx + offset) % eligibleRotation.length];
-            applyEarly(candidate, remainingBudget);
-          }
-        }
-        rotationCursor = (rotationCursor + 1) % eligibleRotation.length;
-      } else {
-        // single_rotate: 1 debt gets the full alternating early payment per month, cycling cleanly
-        const startIdx = rotationCursor % eligibleRotation.length;
-        for (let offset = 0; offset < eligibleRotation.length; offset++) {
-          if (remainingBudget <= 0.5) break;
-          const candidate = eligibleRotation[(startIdx + offset) % eligibleRotation.length];
-          applyEarly(candidate, remainingBudget);
-        }
-        rotationCursor = (rotationCursor + 1) % eligibleRotation.length;
+    // If all monthly_or_full debts are already cleared (or removed from rotation), release sinking fund cleanly
+    if (enforceRules && monthlyFullTargets.length === 0 && sinkingFundBalance > 0.5) {
+      const released = sinkingFundBalance;
+      sinkingFundBalance = 0;
+      // Released cash came from previous months' savings, so track it as non-new-outflow
+      for (const candidate of eligibleRotation) {
+        if (candidate.balance <= 0.5) continue;
+        const pay = Math.min(candidate.balance, released);
+        candidate.balance -= pay;
+        earlyPaidTotal += pay;
+        usedFromSinkingFund += pay;
+        const paidOffThisMonth = recordDebtPaidOff(candidate);
+        upsertAllocation(
+          candidate,
+          pay,
+          paidOffThisMonth,
+          paidOffThisMonth ? 'full_payoff' : 'normal',
+        );
+        break;
       }
     }
 
+    if ((remainingBudget > 0.5 || sinkingFundBalance > 0.5) && eligibleRotation.length > 0) {
+      // 1. If a `monthly_or_full` debt can be paid off in full right now using sinkingFund + budget, do it!
+      if (enforceRules && sinkingFundBalance > 0.5) {
+        for (const mf of monthlyFullTargets) {
+          if (mf.balance > 0.5 && sinkingFundBalance + remainingBudget + 0.5 >= mf.balance) {
+            applyEarly(mf, mf.balance);
+            break;
+          }
+        }
+      }
+
+      if (remainingBudget > 0.5) {
+        if (config.mode === 'priority_fill') {
+          for (const debt of eligibleRotation) {
+            if (remainingBudget <= 0.5 || debt.balance <= 0.5) continue;
+            if (enforceRules && debt.paymentRule === 'monthly_or_full') {
+              if (sinkingFundBalance + remainingBudget + 0.5 >= debt.balance) {
+                applyEarly(debt, debt.balance);
+              } else {
+                parkInSinkingFund(remainingBudget, debt.name);
+                break;
+              }
+            } else {
+              applyEarly(debt, remainingBudget);
+            }
+          }
+        } else if (config.mode === 'split_rotate' && eligibleRotation.length >= 2) {
+          const firstIdx = rotationCursor % eligibleRotation.length;
+          const secondIdx = (rotationCursor + 1) % eligibleRotation.length;
+          const first = eligibleRotation[firstIdx];
+          const second = eligibleRotation[secondIdx];
+          const half = Math.floor(remainingBudget / 2);
+
+          const allocateSlot = (slotDebt: WorkingDebt, share: number) => {
+            if (share <= 0.5 || slotDebt.balance <= 0.5) return;
+            if (enforceRules && slotDebt.paymentRule === 'monthly_or_full') {
+              if (sinkingFundBalance + remainingBudget + 0.5 >= slotDebt.balance) {
+                applyEarly(slotDebt, slotDebt.balance);
+              } else {
+                parkInSinkingFund(share, slotDebt.name);
+              }
+            } else {
+              applyEarly(slotDebt, share);
+            }
+          };
+
+          allocateSlot(first, half);
+          allocateSlot(second, Math.min(half, remainingBudget));
+
+          if (remainingBudget > 0.5) {
+            for (let offset = 0; offset < eligibleRotation.length; offset++) {
+              if (remainingBudget <= 0.5) break;
+              const candidate = eligibleRotation[(firstIdx + offset) % eligibleRotation.length];
+              if (enforceRules && candidate.paymentRule === 'monthly_or_full') continue;
+              applyEarly(candidate, remainingBudget);
+            }
+          }
+          rotationCursor = (rotationCursor + 1) % eligibleRotation.length;
+        } else {
+          // single_rotate: 1 debt gets the full alternating early payment per month, cycling cleanly
+          const startIdx = rotationCursor % eligibleRotation.length;
+          const primaryTurn = eligibleRotation[startIdx];
+          if (enforceRules && primaryTurn.paymentRule === 'monthly_or_full') {
+            if (sinkingFundBalance + remainingBudget + 0.5 >= primaryTurn.balance) {
+              applyEarly(primaryTurn, primaryTurn.balance);
+            } else {
+              parkInSinkingFund(remainingBudget, primaryTurn.name);
+            }
+          } else {
+            for (let offset = 0; offset < eligibleRotation.length; offset++) {
+              if (remainingBudget <= 0.5) break;
+              const candidate = eligibleRotation[(startIdx + offset) % eligibleRotation.length];
+              if (enforceRules && candidate.paymentRule === 'monthly_or_full') continue;
+              applyEarly(candidate, remainingBudget);
+            }
+          }
+          rotationCursor = (rotationCursor + 1) % eligibleRotation.length;
+        }
+      }
+
+      // Park any unspent remainder (e.g., after SPinjam integer multiples) into sinking fund for a monthly_or_full debt
+      if (enforceRules && remainingBudget > 0.5) {
+        const remainingMf = eligibleRotation.find(
+          (w) => w.paymentRule === 'monthly_or_full' && w.balance > 0.5,
+        );
+        if (remainingMf) {
+          parkInSinkingFund(remainingBudget, remainingMf.name);
+        }
+      }
+    }
+
+    sinkingFundPeak = Math.max(sinkingFundPeak, Math.round(sinkingFundBalance));
+
+    const newCashEarlyPaid = Math.max(0, earlyPaidTotal - usedFromSinkingFund);
     const totalDebtOutflow = Math.round(minPaidTotal + earlyPaidTotal);
-    const totalOutflow = effectiveEssentials + effectiveSavings + totalDebtOutflow;
+    const totalOutflow =
+      effectiveEssentials +
+      effectiveSavings +
+      Math.round(minPaidTotal + newCashEarlyPaid + sinkingFundContribution);
     const rawDiff = totalIncome - totalOutflow;
     const isShortfall = rawDiff < -1;
     const shortfallAmount = isShortfall ? Math.abs(Math.round(rawDiff)) : 0;
@@ -356,8 +553,7 @@ export function simulateAlternatingPrepay(
 
     if (isShortfall) {
       shortfallMonthsCount += 1;
-      // Check if early payment caused the overflow (should never happen!)
-      if (earlyPaidTotal > 0.5) {
+      if (newCashEarlyPaid > 0.5 || sinkingFundContribution > 0.5) {
         neverExceedsIncome = false;
       }
     }
@@ -378,6 +574,9 @@ export function simulateAlternatingPrepay(
       savingsOutflow: effectiveSavings,
       minimumPaymentTotal: Math.round(minPaidTotal),
       earlyPaymentTotal: Math.round(earlyPaidTotal),
+      sinkingFundContribution: Math.round(sinkingFundContribution),
+      sinkingFundBalance: Math.round(sinkingFundBalance),
+      sinkingFundTargetName,
       totalDebtOutflow,
       totalOutflow,
       remainingCash,
@@ -419,6 +618,8 @@ export function simulateAlternatingPrepay(
     lowestRemainingCash: Number.isFinite(lowestRemainingCash) ? lowestRemainingCash : maxDebtBudget,
     neverExceedsIncome,
     shortfallMonthsCount,
+    sinkingFundPeak,
+    providerRulesApplied: enforceRules,
     debtFreeOrder,
     selectedDebtCount: rotationIds.length,
   };
@@ -608,6 +809,19 @@ export function recommendAlternatingRotation(
   });
 
   const fmtBuffer = (v: number) => `Rp ${Math.round(v).toLocaleString('id-ID')}`;
+  const hasMonthlyOrFull =
+    Boolean(config.enforceProviderRules) &&
+    pool.some((d) => resolveEarlyPaymentRule(d, config.paymentRuleOverrides) === 'monthly_or_full');
+  const hasMultiMonth =
+    Boolean(config.enforceProviderRules) &&
+    pool.some((d) => resolveEarlyPaymentRule(d, config.paymentRuleOverrides) === 'multi_month');
+  const ruleSuffix = hasMonthlyOrFull && hasMultiMonth
+    ? ' SeaBank ditabung hingga cukup lunas total; SPinjam dibayar kelipatan beberapa bulan.'
+    : hasMonthlyOrFull
+    ? ' Dana ekstra untuk SeaBank ditabung dulu hingga cukup lunas total (tanpa bayar dobel).'
+    : hasMultiMonth
+    ? ' SPinjam dibayar di depan dalam kelipatan cicilan bulanan.'
+    : '';
 
   return [
     {
@@ -627,7 +841,7 @@ export function recommendAlternatingRotation(
       interestSaved: bestBalanced.sim.interestSaved,
       payoffDateLabel: bestBalanced.sim.payoffDateLabel,
       comfortStatus: 'seimbang',
-      reason: `Menyisakan ruang napas ${fmtBuffer(actualBalancedBuffer)}/bln (~${fmtBuffer(Math.round(actualBalancedBuffer / 30))}/hari) di luar kebutuhan pokok & tabungan, sambil menghemat bunga dan mempercepat lunas tanpa bikin sesak.`,
+      reason: `Menyisakan ruang napas ${fmtBuffer(actualBalancedBuffer)}/bln (~${fmtBuffer(Math.round(actualBalancedBuffer / 30))}/hari) di luar pokok & tabungan.${ruleSuffix}`,
     },
     {
       id: 'lega',

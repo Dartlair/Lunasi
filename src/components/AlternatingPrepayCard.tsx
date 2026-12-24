@@ -22,6 +22,11 @@ import {
   formatIDRCompact,
   parseNumericInput,
 } from '../utils/debtMath';
+import {
+  EarlyPaymentRule,
+  PAYMENT_RULE_OPTIONS,
+  resolveEarlyPaymentRule,
+} from '../utils/paymentRules';
 import { isDebtPrepaidForPeriod } from '../utils/prepaidMath';
 
 interface AlternatingPrepayCardProps {
@@ -66,6 +71,8 @@ export function AlternatingPrepayCard({
   const [mode, setMode] = useState<AlternatingMode>('single_rotate');
   const [useMaxCap, setUseMaxCap] = useState(true);
   const [customExtraInput, setCustomExtraInput] = useState<number>(0);
+  const [enforceProviderRules, setEnforceProviderRules] = useState(true);
+  const [ruleOverrides, setRuleOverrides] = useState<Record<string, EarlyPaymentRule>>({});
   const [showAllMonths, setShowAllMonths] = useState(false);
 
   // Sync defaults smoothly when user changes salary/living/savings in top section
@@ -108,6 +115,8 @@ export function AlternatingPrepayCard({
         rotationDebtIds: rotationIds,
         mode,
         customExtraCap: useMaxCap ? null : customExtraInput,
+        enforceProviderRules,
+        paymentRuleOverrides: ruleOverrides,
       }),
     [
       debts,
@@ -121,6 +130,8 @@ export function AlternatingPrepayCard({
       mode,
       useMaxCap,
       customExtraInput,
+      enforceProviderRules,
+      ruleOverrides,
     ],
   );
 
@@ -134,6 +145,8 @@ export function AlternatingPrepayCard({
         includeEmergencySavings: includeSavings,
         emergencySavings: savingsAmount,
         rotationDebtIds: rotationIds,
+        enforceProviderRules,
+        paymentRuleOverrides: ruleOverrides,
       }),
     [
       debts,
@@ -144,6 +157,8 @@ export function AlternatingPrepayCard({
       includeSavings,
       savingsAmount,
       rotationIds,
+      enforceProviderRules,
+      ruleOverrides,
     ],
   );
 
@@ -210,7 +225,8 @@ export function AlternatingPrepayCard({
   const segEssentials = result.effectiveEssentials;
   const segSavings = result.effectiveSavings;
   const segMinimum = sampleRow?.minimumPaymentTotal ?? result.initialMinimums;
-  const segEarly = sampleRow?.earlyPaymentTotal ?? 0;
+  const segEarly =
+    (sampleRow?.earlyPaymentTotal ?? 0) + (sampleRow?.sinkingFundContribution ?? 0);
   const segRemaining = Math.max(0, result.totalIncome - segEssentials - segSavings - segMinimum - segEarly);
 
   const visibleRows = showAllMonths ? result.rows : result.rows.slice(0, 12);
@@ -566,6 +582,25 @@ export function AlternatingPrepayCard({
                 : `Otomatis menggulung cicilan yang sudah lunas tanpa memotong ruang napas (bulan ke-1: ${formatIDR(result.appliedMonthlyExtraCap)}).`}
             </p>
           </div>
+          <div className="pt-3 border-t border-[#EEF2F0]">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="toggle-provider-rules"
+                checked={enforceProviderRules}
+                onChange={(e) => setEnforceProviderRules(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-[#0F5132] rounded shrink-0"
+              />
+              <span className="space-y-0.5">
+                <span className="block text-xs font-medium text-[#111C18]">
+                  Terapkan aturan penyedia (SeaBank &amp; SPinjam)
+                </span>
+                <span className="block text-[11px] text-[#73847C] leading-snug">
+                  SeaBank hanya 1× cicilan/bln (kelebihan ditabung sampai cukup lunas total); SPinjam dibayar kelipatan beberapa bulan sekaligus.
+                </span>
+              </span>
+            </label>
+          </div>
         </div>
 
         {/* Debt Checklist & Order Controls */}
@@ -601,7 +636,7 @@ export function AlternatingPrepayCard({
               return (
                 <div
                   key={debt.id}
-                  className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors duration-150 ${
+                  className={`px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 transition-colors duration-150 ${
                     selected ? 'bg-[#F9FBFA]' : 'hover:bg-[#F9FBFA]'
                   }`}
                 >
@@ -636,28 +671,50 @@ export function AlternatingPrepayCard({
                     </div>
                   </button>
 
-                  {selected && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={`Naikkan urutan ${debt.name}`}
-                        disabled={idx === 0}
-                        onClick={() => moveDebtOrder(debt.id, -1)}
-                        className="p-1.5 rounded-md text-[#52635B] hover:bg-[#EEF2F0] hover:text-[#111C18] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                  <div className="flex items-center justify-between sm:justify-end gap-1.5 pl-8 sm:pl-0 shrink-0">
+                    {enforceProviderRules && (
+                      <select
+                        aria-label={`Aturan bayar awal ${debt.name}`}
+                        value={resolveEarlyPaymentRule(debt, ruleOverrides)}
+                        onChange={(e) =>
+                          setRuleOverrides((prev) => ({
+                            ...prev,
+                            [debt.id]: e.target.value as EarlyPaymentRule,
+                          }))
+                        }
+                        className="px-2 py-1 text-[11px] text-[#52635B] bg-white border border-[#D4DCD8] rounded-md max-w-[148px] sm:max-w-[128px] focus:outline-none focus:ring-1 focus:ring-[#0F5132]/30"
                       >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Turunkan urutan ${debt.name}`}
-                        disabled={idx === rotationIds.length - 1}
-                        onClick={() => moveDebtOrder(debt.id, 1)}
-                        className="p-1.5 rounded-md text-[#52635B] hover:bg-[#EEF2F0] hover:text-[#111C18] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
+                        {PAYMENT_RULE_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.shortLabel}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {selected && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`Naikkan urutan ${debt.name}`}
+                          disabled={idx === 0}
+                          onClick={() => moveDebtOrder(debt.id, -1)}
+                          className="p-1.5 rounded-md text-[#52635B] hover:bg-[#EEF2F0] hover:text-[#111C18] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Turunkan urutan ${debt.name}`}
+                          disabled={idx === rotationIds.length - 1}
+                          onClick={() => moveDebtOrder(debt.id, 1)}
+                          className="p-1.5 rounded-md text-[#52635B] hover:bg-[#EEF2F0] hover:text-[#111C18] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -745,6 +802,19 @@ export function AlternatingPrepayCard({
             )}
           </div>
 
+          {result.sinkingFundPeak > 0 && (
+            <div
+              data-testid="sinking-fund-summary"
+              className="px-3.5 py-2.5 rounded-lg bg-[#E6F2EC] border border-[#0F5132]/20 text-xs text-[#0F5132] leading-relaxed"
+            >
+              Dana tampung pelunasan total mencapai puncak{' '}
+              <span className="font-mono font-semibold tabular-nums">
+                {formatIDR(result.sinkingFundPeak)}
+              </span>{' '}
+              sebelum otomatis dipakai melunasi penuh pinjaman aturan 1×/bln (mis. SeaBank Pinjam) tanpa pembayaran dobel.
+            </div>
+          )}
+
           <div className="overflow-x-auto border border-[#E0E6E3] rounded-lg">
             <table className="w-full text-sm">
               <thead>
@@ -771,24 +841,36 @@ export function AlternatingPrepayCard({
                       {row.label}
                     </td>
                     <td className="py-2.5 px-3 text-xs align-top">
-                      {row.allocations.length > 0 ? (
+                      {row.allocations.length > 0 || row.sinkingFundContribution > 0 ? (
                         <div className="space-y-1">
                           {row.allocations.map((alloc) => (
                             <div key={alloc.debtId}>
                               <span className="font-medium text-[#111C18]">{alloc.debtName}</span>
                               <span className="text-[#73847C] font-mono tabular-nums ml-1.5">
                                 {formatIDRCompact(alloc.amount)}
-                                {alloc.monthsAheadEquivalent >= 0.2
+                                {alloc.paymentKind === 'multi_month' && alloc.installmentMultiple
+                                  ? ` (${alloc.installmentMultiple}× bln)`
+                                  : alloc.monthsAheadEquivalent >= 0.2
                                   ? ` (~${alloc.monthsAheadEquivalent}×)`
                                   : ''}
                               </span>
                               {alloc.paidOffThisMonth && (
-                                <span className="text-[#0F5132] font-medium ml-1.5">
-                                  · Lunas
+                                <span className="text-[#0F5132] font-medium ml-1.5 whitespace-nowrap">
+                                  · {alloc.paymentKind === 'full_payoff' ? 'Lunas Total' : 'Lunas'}
                                 </span>
                               )}
                             </div>
                           ))}
+                          {row.sinkingFundContribution > 0 && (
+                            <div className="text-[#52635B]">
+                              <span className="font-medium">
+                                Tampung {row.sinkingFundTargetName || 'Lunas Total'}
+                              </span>
+                              <span className="text-[#73847C] font-mono tabular-nums ml-1.5">
+                                +{formatIDRCompact(row.sinkingFundContribution)} (saldo {formatIDRCompact(row.sinkingFundBalance)})
+                              </span>
+                            </div>
+                          )}
                         </div>
                       ) : row.isShortfall ? (
                         <span className="text-[#92400E]">
@@ -803,7 +885,18 @@ export function AlternatingPrepayCard({
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#0F5132] whitespace-nowrap align-top">
-                      {row.earlyPaymentTotal > 0 ? formatIDR(row.earlyPaymentTotal) : '—'}
+                      {row.earlyPaymentTotal + row.sinkingFundContribution > 0 ? (
+                        <div>
+                          <span>{formatIDR(row.earlyPaymentTotal + row.sinkingFundContribution)}</span>
+                          {row.sinkingFundContribution > 0 && (
+                            <span className="block text-[10px] text-[#73847C]">
+                              {row.earlyPaymentTotal > 0 ? 'bayar + tampung' : 'tampung lunas'}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[#52635B] whitespace-nowrap align-top">
                       {formatIDR(row.minimumPaymentTotal)}

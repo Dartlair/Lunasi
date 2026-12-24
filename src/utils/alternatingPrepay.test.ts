@@ -239,3 +239,79 @@ test('recommendAlternatingRotation advises normal installments calmly when surpl
   assert.equal(recs[0].comfortStatus, 'ketat');
 });
 
+test('enforceProviderRules prevents double SeaBank payments, saves sinking fund for full payoff, and uses multi-month multiples for SPinjam', async () => {
+  const { detectEarlyPaymentRule } = await import('./paymentRules');
+  const debts = makeThreeDebts(false);
+  assert.equal(detectEarlyPaymentRule(debts[0]), 'monthly_or_full'); // SeaBank Pinjam
+  assert.equal(detectEarlyPaymentRule(debts[1]), 'multi_month'); // SPinjam 1
+  assert.equal(detectEarlyPaymentRule(debts[2]), 'multi_month'); // SPinjam 2
+  assert.equal(detectEarlyPaymentRule({ name: 'Cicilan Motor', notes: '' }), 'flexible');
+
+  const res = simulateAlternatingPrepay(debts, {
+    monthlySalary: 11_000_000,
+    additionalIncome: 1_000_000,
+    includeLivingExpenses: true,
+    livingExpenses: 4_000_000,
+    includeEmergencySavings: true,
+    emergencySavings: 1_000_000,
+    rotationDebtIds: ['sea', 'sp1', 'sp2'],
+    mode: 'single_rotate',
+    customExtraCap: 2_500_000,
+    enforceProviderRules: true,
+    referenceDate: new Date(2026, 11, 23),
+  });
+
+  assert.equal(res.providerRulesApplied, true);
+  assert.equal(res.neverExceedsIncome, true);
+  assert.ok(res.sinkingFundPeak > 0, 'Expected sinking fund to accumulate for SeaBank full payoff');
+
+  // Verify Month 1 (SeaBank turn): NO partial double payment on SeaBank; money goes into sinking fund!
+  assert.equal(res.rows[0].allocations.filter((a) => a.debtId === 'sea').length, 0);
+  assert.equal(res.rows[0].sinkingFundContribution, 2_500_000);
+  assert.equal(res.rows[0].sinkingFundTargetName, 'SeaBank Pinjam');
+
+  // Verify Month 2 (SPinjam 1 turn): integer multiple of 1.5M (1x = 1.5M), remainder 1M parked in SeaBank sinking fund!
+  const sp1Month2 = res.rows[1].allocations.find((a) => a.debtId === 'sp1');
+  assert.ok(sp1Month2);
+  assert.equal(sp1Month2.amount, 1_500_000);
+  assert.equal(sp1Month2.installmentMultiple, 1);
+  assert.equal(sp1Month2.paymentKind, 'multi_month');
+  assert.equal(res.rows[1].sinkingFundContribution, 1_000_000);
+
+  // Verify EVERY SeaBank allocation across all months is strictly a FULL PAYOFF (never partial double!)
+  for (const row of res.rows) {
+    assert.ok(row.totalOutflow <= row.totalIncome, `Month ${row.monthIndex} exceeded income`);
+    for (const alloc of row.allocations) {
+      if (alloc.debtId === 'sea') {
+        assert.equal(alloc.paymentKind, 'full_payoff');
+        assert.equal(alloc.paidOffThisMonth, true);
+      }
+      if ((alloc.debtId === 'sp1' || alloc.debtId === 'sp2') && alloc.paymentKind === 'multi_month') {
+        assert.equal(alloc.amount % 1_500_000, 0, 'SPinjam multi_month must be exact installment multiple');
+      }
+    }
+  }
+});
+
+test('paymentRuleOverrides allows overriding provider rule per debt', () => {
+  const debts = makeThreeDebts(false);
+  // Override SeaBank to flexible so Month 1 pays extra directly without sinking fund
+  const res = simulateAlternatingPrepay(debts, {
+    monthlySalary: 11_000_000,
+    additionalIncome: 0,
+    includeLivingExpenses: true,
+    livingExpenses: 4_000_000,
+    includeEmergencySavings: false,
+    emergencySavings: 0,
+    rotationDebtIds: ['sea', 'sp1'],
+    mode: 'single_rotate',
+    customExtraCap: 2_000_000,
+    enforceProviderRules: true,
+    paymentRuleOverrides: { sea: 'flexible' },
+    referenceDate: new Date(2026, 11, 23),
+  });
+
+  assert.equal(res.rows[0].allocations[0]?.debtId, 'sea');
+  assert.equal(res.rows[0].allocations[0]?.amount, 2_000_000);
+  assert.equal(res.rows[0].sinkingFundContribution, 0);
+});
