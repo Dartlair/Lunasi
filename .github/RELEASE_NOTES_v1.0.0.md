@@ -11,13 +11,14 @@
   - Pengeluaran pokok dan tabungan/dana darurat opsional dan bisa disesuaikan.
   - 3 rekomendasi siap pakai (**Paling Seimbang**, **Lega Maksimal**, **Hemat Bunga Optimal**) yang selalu menyisakan ruang napas bulanan.
   - **Aturan Penyedia Nyata**: **SeaBank Pinjam** (maks. 1× cicilan/bulan atau ditabung di *Dana Tampung* sampai cukup pelunasan total) & **SPinjam** (kelipatan beberapa bulan sekaligus).
+- **Simulasi Bertahan Hidup, Limit Pinjaman & Peta Bebas Hutang 100%**: Hitung rekomendasi tarik pinjaman paling ringan dari beberapa sisa limit aktif, batas maksimal tenor & bunga, limit disiplin wajib, dan peta jalan 3 fase menuju 100% lunas.
 - **Chart & Timeline Milestone Pelunasan**: Visualisasi kurva penurunan saldo, linimasa Gantt tiap hutang, dan pencapaian 25%/50%/75%/100%.
 - **Dompet Multi-Akun, Chat Parser & Bunga Harian**: Catat transaksi lewat bahasa sehari-hari dan hitung bunga harian SeaBank/Jago/blu/Superbank lengkap dengan pajak 20% otomatis.
 - **Dual Theme (Terang & Gelap), Laporan Kreditur & PWA**: Tampilan nyaman di mode gelap, ekspor HTML/CSV aman, kunci PIN lokal PBKDF2, serta sinkronisasi cloud per akun Google via Firebase.
 
 ## Keamanan & Pengujian
 
-- **Unit Tests**: 61/61 pengujian logika inti (`node:test` + `tsx`) lulus.
+- **Unit Tests**: 65/65 pengujian logika inti (`node:test` + `tsx`) lulus.
 - **Type Check**: `npm run lint` (`tsc --noEmit`) lulus tanpa error.
 - **Production Build**: `npm run build` lulus.
 - **Keamanan Data**: Aturan keamanan Firestore per pemilik (`ownerId`), escaping HTML pada laporan kreditur, netralisasi formula CSV, validasi & normalisasi restore JSON, dan kunci PIN berbasis PBKDF2.

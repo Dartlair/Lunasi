@@ -20,11 +20,14 @@ Rilis perdana **Lunasi v1.0.0** — perencana pelunasan hutang pribadi dan arus 
   - Simulasi pembayaran awal bergilir (`Selang-Seling 1 Hutang`, `2 Hutang Bergilir`, `Urutan Fokus`) dengan penguncian batas ketat `total keluar <= gaji bersih + pendapatan tambahan`.
   - Pengaturan opsional **Pengeluaran Pokok** dan **Tabungan / Dana Darurat** dengan grafik komposisi arus kas bulan ke-1.
   - Panel **Rekomendasi Rotasi Sehat & Tidak Menjepit** (**Paling Seimbang**, **Lega Maksimal**, **Hemat Bunga Optimal**) yang selalu menyisakan ruang napas bulanan dan otomatis menggulung cicilan yang sudah lunas.
-- **Aturan Penyedia Nyata (SeaBank Pinjam & SPinjam)**
+  - **Aturan Penyedia Nyata (SeaBank Pinjam & SPinjam)**
   - Deteksi otomatis aturan pembayaran awal per penyedia (dapat diubah manual per hutang):
     - **SeaBank Pinjam**: maksimal `1× cicilan / bulan` tanpa bayar dobel; kelebihan dana otomatis ditabung ke *Dana Tampung Pelunasan Total* hingga cukup untuk lunas total sekaligus.
     - **SPinjam**: pembayaran di depan dalam kelipatan cicilan bulanan (`2×`, `3×`, dst.).
   - Panduan strategi **Aturan Strategi per Penyedia Pinjaman** di halaman **Strategi**.
+- **Simulasi Bertahan Hidup, Limit Pinjaman & Peta Bebas Hutang 100%**
+  - Rekomendasi jumlah pinjaman bertahan hidup paling hemat dari beberapa sumber limit aktif (SeaBank, SPinjam, Kredivo, GoPay Pinjam, atau sumber kustom).
+  - Penentuan batas maksimal tenor & bunga bulanan aman, 4 limit disiplin wajib, serta simulasi end-to-end 3 fase hingga bebas hutang 100%.
 - **Chart & Timeline Milestone Pelunasan**
   - Kurva perbandingan penurunan saldo interaktif (minimum vs ekstra), linimasa Gantt horizontal tiap hutang, serta tonggak pencapaian 25%/50%/75%, lunas per hutang, dan bebas hutang 100%.
 - **Dompet Multi-Akun, Catat via Chat & Bunga Harian**

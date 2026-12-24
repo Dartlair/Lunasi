@@ -12,7 +12,7 @@ Bantu kamu memetakan cicilan, melihat tanggal bebas hutang dengan jelas, mencata
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
 ![Firebase](https://img.shields.io/badge/Firebase-Auth_%26_Firestore-FFCA28?style=flat-square&logo=firebase&logoColor=111C18)
 ![PWA](https://img.shields.io/badge/PWA-Offline_Ready-0F5132?style=flat-square)
-![Tests](https://img.shields.io/badge/Unit_Tests-61_passed-2D6A4F?style=flat-square)
+![Tests](https://img.shields.io/badge/Unit_Tests-65_passed-2D6A4F?style=flat-square)
 ![Version](https://img.shields.io/badge/Release-v1.0.0-0F5132?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-0F5132?style=flat-square)
 
@@ -94,6 +94,7 @@ Mengelola hutang sering terasa melelahkan karena angka yang tersebar di berbagai
 - **Aturan Penyedia Nyata (SeaBank Pinjam & SPinjam)**:
   - **SeaBank Pinjam**: maks. `1× cicilan / bulan` tanpa bayar dobel; dana ekstra otomatis ditampung hingga cukup untuk **pelunasan total**.
   - **SPinjam**: bayar di depan dalam kelipatan cicilan bulanan (`2×`, `3×`, dst.).
+- **Simulasi Bertahan Hidup, Limit Pinjaman & Peta Bebas Hutang 100%**: hitung berapa minimal dana bertahan hidup yang aman ditarik dari sisa limit penyedia termurah, batas maksimal tenor & bunga bulanan, 4 limit disiplin wajib, dan proyeksi tanggal lunas 100% (atau peringatan jujur bila defisit struktural).
 - Simulasi **pembayaran ekstra bulanan** dan **bonus/THR satu kali** untuk melihat penghematan bunga & percepatan waktu lunas.
 - Kalkulator **Budget Harian Sehat** (pembagian otomatis makan, transport, kebutuhan harian, dan ruang fleksibel) serta target **Dana Darurat** yang menyesuaikan status pengguna.
 - **Export Laporan Rencana Pembayaran** (HTML siap cetak/PDF & CSV) yang aman untuk dilampirkan saat berdiskusi atau mengajukan restrukturisasi ke kreditur, lengkap dengan opsi menyembunyikan identitas pribadi.
@@ -118,7 +119,7 @@ Mengelola hutang sering terasa melelahkan karena angka yang tersebar di berbagai
 | **Visualisasi Data** | Recharts (AreaChart, BarChart, ReferenceLine/Dot) |
 | **Backend & Database** | Firebase Authentication (Google Sign-In) & Cloud Firestore |
 | **PWA** | `vite-plugin-pwa` |
-| **Pengujian** | `node:test` + `tsx` (61 unit test lulus) |
+| **Pengujian** | `node:test` + `tsx` (65 unit test lulus) |
 | **Pendamping Opsional** | Rust (`rust-sync-core`) untuk parsing & sinkronisasi lintas platform |
 
 ---
@@ -132,7 +133,7 @@ Mengelola hutang sering terasa melelahkan karena angka yang tersebar di berbagai
 │   ├── data/               # Data contoh untuk mode pratinjau
 │   ├── lib/                # Inisialisasi Firebase & transaksi atomik Firestore
 │   ├── utils/              # Kalkulasi hutang, bunga harian, timeline, chat parser, migrasi, PIN, report
-│   │   └── *.test.ts       # Unit tests logika inti (61 pengujian)
+│   │   └── *.test.ts       # Unit tests logika inti (65 pengujian)
 │   ├── types.ts            # Definisi tipe TypeScript terpusat
 │   └── App.tsx             # Shell navigasi, state & ErrorBoundary
 ├── .github/                # Catatan rilis GitHub v1.0.0

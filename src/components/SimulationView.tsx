@@ -15,6 +15,7 @@ import {
   MilestoneItem,
   PayoffStrategy,
   UserSettings,
+  WalletItem,
 } from '../types';
 import {
   comparePayoffStrategies,
@@ -28,9 +29,11 @@ import {
 import { buildDebtMilestones, calculateHealthyDailyBudget } from '../utils/planningMath';
 import { PayoffMilestoneTimeline } from './PayoffMilestoneTimeline';
 import { AlternatingPrepayCard } from './AlternatingPrepayCard';
+import { SurvivalLoanCard } from './SurvivalLoanCard';
 
 interface SimulationViewProps {
   debts: DebtItem[];
+  wallets?: WalletItem[];
   settings: UserSettings;
   currentPeriodKey?: string;
   isDark?: boolean;
@@ -40,6 +43,7 @@ interface SimulationViewProps {
 
 export function SimulationView({
   debts,
+  wallets = [],
   settings,
   currentPeriodKey,
   isDark = false,
@@ -642,6 +646,13 @@ export function SimulationView({
         debts={debts}
         settings={settings}
         currentPeriodKey={currentPeriodKey}
+      />
+
+      {/* Simulasi Bertahan Hidup, Limit Pinjaman & Bebas Hutang 100% */}
+      <SurvivalLoanCard
+        debts={debts}
+        wallets={wallets}
+        settings={settings}
       />
 
       {/* Full Interactive Milestones Chart & Timeline */}

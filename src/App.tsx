@@ -1441,6 +1441,7 @@ function LunasiApp() {
               {activeTab === 'simulasi' && (
                 <SimulationView
                   debts={debts}
+                  wallets={wallets}
                   settings={settings}
                   currentPeriodKey={currentPeriodKey}
                   isDark={theme === 'dark'}
