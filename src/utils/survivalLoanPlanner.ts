@@ -33,6 +33,7 @@ export interface SurvivalPlannerConfig {
   customBorrowTargetNet?: number | null; // optional manual net cash target to stress-test
   postRecoveryExtraMonthly?: number; // extra payment committed after survival period
   preferredStrategy?: PayoffStrategy;
+  monthlyIncomeOverride?: number | null; // optional stress-test monthly income override
   referenceDate?: Date;
 }
 
@@ -197,7 +198,9 @@ export function planSurvivalLoanAndDebtFree(
   const monthlySurvivalExpense = sanitizeMoney(config.monthlySurvivalExpense);
   const urgentCashNeeded = sanitizeMoney(config.urgentCashNeeded);
   const totalMonthlyIncome =
-    sanitizeMoney(settings.monthlySalary) + sanitizeMoney(settings.additionalIncome);
+    config.monthlyIncomeOverride != null
+      ? sanitizeMoney(config.monthlyIncomeOverride)
+      : sanitizeMoney(settings.monthlySalary) + sanitizeMoney(settings.additionalIncome);
 
   const currentLiquidCash = wallets.reduce((sum, w) => sum + sanitizeMoney(w.balance), 0);
   // Keep Rp 500rb emergency cash floor untouched in wallets

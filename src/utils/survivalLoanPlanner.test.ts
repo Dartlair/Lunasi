@@ -172,3 +172,36 @@ test('returns aman_tanpa_pinjam when income covers survival needs with no urgent
   assert.equal(res.is100PercentDebtFree, true);
   assert.ok(res.maxSafeTotalPrincipalAt12M > 0);
 });
+
+test('supports monthlyIncomeOverride for cashflow stress-test presets', () => {
+  const debts = makeExistingDebts(4_500_000);
+  const settings = makeBaseSettings({
+    monthlySalary: 8_000_000,
+    additionalIncome: 3_000_000, // combined 11M covers 4M + 4.5M = 8.5M
+  });
+
+  const normal = planSurvivalLoanAndDebtFree(debts, emptyWallets, settings, {
+    sources: DEFAULT_AVAILABLE_LOAN_SOURCES,
+    survivalMonths: 3,
+    monthlySurvivalExpense: 4_000_000,
+    urgentCashNeeded: 0,
+    includeLiquidWallets: true,
+    referenceDate: new Date(2026, 11, 23),
+  });
+  assert.equal(normal.totalMonthlyIncome, 11_000_000);
+  assert.equal(normal.status, 'aman_tanpa_pinjam');
+
+  // Drop additional income via monthlyIncomeOverride -> 8M < 8.5M obligation -> structural deficit
+  const noAddIncome = planSurvivalLoanAndDebtFree(debts, emptyWallets, settings, {
+    sources: DEFAULT_AVAILABLE_LOAN_SOURCES,
+    survivalMonths: 3,
+    monthlySurvivalExpense: 4_000_000,
+    urgentCashNeeded: 0,
+    includeLiquidWallets: true,
+    monthlyIncomeOverride: settings.monthlySalary,
+    referenceDate: new Date(2026, 11, 23),
+  });
+  assert.equal(noAddIncome.totalMonthlyIncome, 8_000_000);
+  assert.equal(noAddIncome.status, 'defisit_struktural');
+});
+

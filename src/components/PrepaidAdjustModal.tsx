@@ -13,6 +13,7 @@ import {
   PrepaidAdjustMode,
 } from '../utils/prepaidMath';
 import { useBackdropClose } from '../hooks/useBackdropClose';
+import { RupiahInput } from './RupiahInput';
 
 interface PrepaidAdjustModalProps {
   open: boolean;
@@ -218,12 +219,10 @@ export function PrepaidAdjustModal({
             <label htmlFor="prepaid-remaining" className="block text-xs font-medium text-[#111C18] mb-1">
               Sisa Hutang Saat Ini (Rp)
             </label>
-            <input
+            <RupiahInput
               id="prepaid-remaining"
-              type="text"
-              inputMode="numeric"
-              value={overrideRemaining}
-              onChange={(e) => setOverrideRemaining(e.target.value.replace(/[^\d]/g, ''))}
+              value={parseNumericInput(overrideRemaining)}
+              onChange={(val) => setOverrideRemaining(String(val))}
               className="w-full px-3.5 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18]"
             />
           </div>

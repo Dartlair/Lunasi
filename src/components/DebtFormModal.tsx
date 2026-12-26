@@ -22,6 +22,7 @@ import {
 import { useBackdropClose } from '../hooks/useBackdropClose';
 import { AutoCalcApplyPayload, LoanAutoCalcPanel } from './LoanAutoCalcPanel';
 import { getLoanProviderPreset, LOAN_PROVIDERS } from '../utils/loanCalculator';
+import { RupiahInput } from './RupiahInput';
 
 interface DebtFormModalProps {
   open: boolean;
@@ -387,13 +388,12 @@ export function DebtFormModal({
               <label htmlFor="debt-remaining" className="block text-sm font-medium text-[#111C18] mb-1.5">
                 Sisa Pokok Hutang (Rp)
               </label>
-              <input
+              <RupiahInput
                 id="debt-remaining"
-                type="text"
-                inputMode="numeric"
-                value={principalRemaining}
-                onChange={(e) => setPrincipalRemaining(e.target.value.replace(/[^\d]/g, ''))}
-                placeholder="10000000"
+                allowEmpty
+                value={parseNumericInput(principalRemaining)}
+                onValueChange={(val) => setPrincipalRemaining(val > 0 ? String(val) : '')}
+                placeholder="10.000.000"
                 className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#0F5132]/20 focus:border-[#0F5132]"
               />
               {remPreview > 0 && (
@@ -405,12 +405,11 @@ export function DebtFormModal({
               <label htmlFor="debt-original" className="block text-sm font-medium text-[#111C18] mb-1.5">
                 Total Awal Hutang (Rp)
               </label>
-              <input
+              <RupiahInput
                 id="debt-original"
-                type="text"
-                inputMode="numeric"
-                value={principalOriginal}
-                onChange={(e) => setPrincipalOriginal(e.target.value.replace(/[^\d]/g, ''))}
+                allowEmpty
+                value={parseNumericInput(principalOriginal)}
+                onValueChange={(val) => setPrincipalOriginal(val > 0 ? String(val) : '')}
                 placeholder="Opsional, sama dgn sisa"
                 className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#0F5132]/20 focus:border-[#0F5132]"
               />
@@ -437,13 +436,12 @@ export function DebtFormModal({
             <label htmlFor="debt-monthly" className="block text-sm font-medium text-[#111C18] mb-1.5">
               Cicilan Minimum / Bulan (Rp)
             </label>
-            <input
+            <RupiahInput
               id="debt-monthly"
-              type="text"
-              inputMode="numeric"
-              value={monthlyPayment}
-              onChange={(e) => setMonthlyPayment(e.target.value.replace(/[^\d]/g, ''))}
-              placeholder="1000000"
+              allowEmpty
+              value={parseNumericInput(monthlyPayment)}
+              onValueChange={(val) => setMonthlyPayment(val > 0 ? String(val) : '')}
+              placeholder="1.000.000"
               className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#0F5132]/20 focus:border-[#0F5132]"
             />
             {minPreview > 0 && (
@@ -558,12 +556,10 @@ export function DebtFormModal({
               <label htmlFor="debt-admin-fee" className="block text-xs font-medium text-[#111C18] mb-1">
                 Biaya Admin / Bln (Rp)
               </label>
-              <input
+              <RupiahInput
                 id="debt-admin-fee"
-                type="text"
-                inputMode="numeric"
-                value={adminFeeMonthly}
-                onChange={(e) => setAdminFeeMonthly(e.target.value.replace(/[^\d]/g, ''))}
+                value={parseNumericInput(adminFeeMonthly)}
+                onValueChange={(val) => setAdminFeeMonthly(String(val))}
                 placeholder="0"
                 className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white text-[#111C18]"
               />

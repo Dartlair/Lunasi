@@ -661,7 +661,7 @@ export function OverviewView({
                   <th className="py-2 px-2.5 text-right font-medium">Bunga</th>
                   <th className="py-2 px-2.5 text-right font-medium">Cicilan / bln</th>
                   <th className="py-2 px-2.5 text-right font-medium">Sisa Pokok</th>
-                  <th className="py-2 w-7" aria-hidden="true" />
+                  <th className="py-2 px-2 text-right font-medium">Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -681,16 +681,7 @@ export function OverviewView({
                     return (
                       <tr
                         key={debt.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => onNavigate('hutang')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onNavigate('hutang');
-                          }
-                        }}
-                        className={`group cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#0F5132]/40 dark:focus-visible:ring-[#45CC90]/50 ${
+                        className={`transition-colors duration-150 ${
                           isFirstFocus
                             ? 'priority-focus-row'
                             : 'hover:bg-[#F3F6F4]'
@@ -706,9 +697,13 @@ export function OverviewView({
                           </span>
                         </td>
                         <td className="py-3 px-2 align-middle min-w-[160px]">
-                          <p className="font-medium text-[#111C18] leading-snug">
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('hutang')}
+                            className="font-medium text-[#111C18] hover:text-[#0F5132] hover:underline leading-snug text-left"
+                          >
                             {debt.name}
-                          </p>
+                          </button>
                           <p className="text-xs text-[#73847C] mt-0.5 leading-snug">
                             {DEBT_CATEGORY_LABELS[debt.category]} · Tgl {debt.dueDay} · {sharePct}% sisa
                             {isFirstFocus && (
@@ -725,8 +720,19 @@ export function OverviewView({
                         <td className="py-3 px-2.5 text-right font-mono tabular-nums text-sm font-medium text-[#111C18] whitespace-nowrap align-middle">
                           {formatIDR(debt.principalRemaining)}
                         </td>
-                        <td className="py-3 pr-2.5 rounded-r-lg text-right align-middle">
-                          <ChevronRight className="w-3.5 h-3.5 text-[#73847C] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 inline-block" />
+                        <td className="py-3 px-2 rounded-r-lg text-right align-middle whitespace-nowrap">
+                          <button
+                            type="button"
+                            data-testid={`priority-pay-${idx}`}
+                            onClick={() => onPayDebt(debt)}
+                            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                              isFirstFocus
+                                ? 'bg-[#0F5132] hover:bg-[#0B3E26] text-white'
+                                : 'bg-[#E6F2EC] hover:bg-[#D4E9DE] text-[#0F5132]'
+                            }`}
+                          >
+                            Bayar
+                          </button>
                         </td>
                       </tr>
                     );

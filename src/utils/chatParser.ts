@@ -425,3 +425,16 @@ export function parseIndonesianChatTransaction(
     rawInput: raw,
   };
 }
+
+export function parseMultiLineChatTransactions(
+  rawText: string,
+  wallets: WalletItem[],
+  today = new Date(),
+): ParsedChatTransaction[] {
+  const lines = rawText
+    .split(/\r?\n|;\s*/)
+    .map((line) => line.replace(/^[-•*\d.)\s]+(?=[a-zA-Z0-9])/, '').trim())
+    .filter((line) => line.length > 0);
+  return lines.slice(0, 30).map((line) => parseIndonesianChatTransaction(line, wallets, today));
+}
+

@@ -64,6 +64,7 @@ import {
 } from './lib/firebase';
 import {
   buildDebtReminders,
+  calculateTenorEndDate,
   comparePayoffStrategies,
   generateFinancialTips,
   getTodayDateStr,
@@ -76,6 +77,7 @@ import {
   calculateHealthyDailyBudget,
 } from './utils/planningMath';
 import type { NormalizedBackup } from './utils/exportImport';
+import type { PlannedSourceDraw } from './utils/survivalLoanPlanner';
 import { clearPinLock, loadPinConfig, type StoredPinConfig } from './utils/pinLock';
 import { useBackdropClose } from './hooks/useBackdropClose';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -119,6 +121,22 @@ const VIEW_TITLES: Record<AppTab, string> = {
   tips: 'Tips Pelunasan Cepat',
 };
 
+const MOBILE_VIEW_TITLES: Record<AppTab, string> = {
+  ringkasan: 'Ringkasan',
+  dompet: 'Dompet',
+  hutang: 'Hutang',
+  simulasi: 'Simulasi',
+  strategi: 'Strategi',
+  pengingat: 'Pengingat',
+  tips: 'Tips',
+};
+
+interface ToastState {
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => Promise<void> | void;
+}
+
 function LunasiApp() {
   const [activeTab, setActiveTab] = useState<AppTab>('ringkasan');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -133,10 +151,9 @@ function LunasiApp() {
     return 'home';
   });
   const [enteredDemo, setEnteredDemo] = useState(() => {
-    if (typeof window !== 'undefined' && window.location.hash === '#setup') {
-      return true;
-    }
-    return false;
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return window.location.hash === '#setup' || params.get('autostart') === '1';
   });
   const [showOnboarding, setShowOnboarding] = useState(() => {
     if (typeof window !== 'undefined' && window.location.hash === '#setup') {
@@ -164,7 +181,7 @@ function LunasiApp() {
   const [deletingDebt, setDeletingDebt] = useState<DebtItem | null>(null);
   const deleteDebtBackdrop = useBackdropClose(() => setDeletingDebt(null));
   const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [toast, setToast] = useState<string>('');
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
       return 'dark';
@@ -212,13 +229,23 @@ function LunasiApp() {
   const settingsSaveTimerRef = useRef<number | null>(null);
   const pendingSettingsRef = useRef<UserSettings | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
+  const showToast = useCallback(
+    (
+      msg: string,
+      undo?: { label?: string; onUndo: () => Promise<void> | void },
+    ) => {
+      setToast({
+        message: msg,
+        undoLabel: undo ? undo.label ?? 'Urungkan' : undefined,
+        onUndo: undo?.onUndo,
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(''), 3200);
+    const t = window.setTimeout(() => setToast(null), toast.onUndo ? 5500 : 3200);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -565,7 +592,10 @@ function LunasiApp() {
       setDebts((prev) => prev.filter((d) => d.id !== target.id));
       setPayments((prev) => prev.filter((p) => p.debtId !== target.id));
     }
-    showToast(`"${target.name}" berhasil dihapus.`);
+    showToast(`"${target.name}" berhasil dihapus.`, {
+      label: 'Urungkan',
+      onUndo: () => handleSaveDebt(target, false),
+    });
   };
 
   const handleConfirmPayment = async (payload: {
@@ -577,10 +607,18 @@ function LunasiApp() {
     note: string;
     walletId?: string;
     skipDebtDeduction?: boolean;
+    sinkingFundAmount?: number;
+    sinkingFundTargetWalletId?: string;
   }) => {
     const totalPaid = payload.amountPaid + payload.extraAmount;
     const skipDebtDeduction = Boolean(payload.skipDebtDeduction);
     const walletId = skipDebtDeduction ? '' : payload.walletId ?? '';
+    const sinkingFundAmount =
+      !skipDebtDeduction && walletId && (payload.sinkingFundAmount ?? 0) > 0
+        ? Math.round(payload.sinkingFundAmount!)
+        : 0;
+
+    let createdPayment: PaymentRecord | null = null;
 
     if (user) {
       const res = await recordDebtPayment(
@@ -598,6 +636,7 @@ function LunasiApp() {
         },
         { skipDebtDeduction },
       );
+      createdPayment = res.payment;
       setPayments((prev) => [...prev, res.payment]);
       if (!skipDebtDeduction) {
         setDebts((prev) =>
@@ -620,6 +659,51 @@ function LunasiApp() {
           ),
         );
       }
+
+      if (sinkingFundAmount > 0 && walletId) {
+        let targetId = payload.sinkingFundTargetWalletId || '';
+        let targetName = wallets.find((w) => w.id === targetId)?.name || 'Dana Tampung SeaBank';
+        const sourceWallet = wallets.find((w) => w.id === walletId);
+        if (targetId === '__auto_create__' || !targetId) {
+          const createdWallet: WalletItem = {
+            id: generateSafeId('wal'),
+            ownerId: user.uid,
+            name: 'Dana Tampung SeaBank',
+            type: 'bank',
+            balance: 0,
+            accountHint: 'Kantong Tampung Pelunasan Total',
+            isDefault: false,
+            annualYieldRate: 0,
+            interestTaxRate: 20,
+            lastInterestDate: '',
+          };
+          await upsertWallet(user.uid, createdWallet, false);
+          setWallets((prev) => [...prev, createdWallet]);
+          targetId = createdWallet.id;
+          targetName = createdWallet.name;
+        }
+        const txRes = await createTransactionWithWalletSync(user.uid, {
+          type: 'transfer',
+          amount: sinkingFundAmount,
+          category: 'Transfer',
+          walletId,
+          walletName: sourceWallet?.name || 'Dompet',
+          targetWalletId: targetId,
+          description: `Sisihkan ke ${targetName} (${payload.debt.name})`,
+          rawInput: 'Dana tampung pelunasan',
+          txDate: payload.paidDate,
+        });
+        setTransactions((prev) => [txRes.transaction, ...prev]);
+        setWallets((prev) =>
+          prev.map((w) => {
+            if (w.id === walletId) return { ...w, balance: txRes.sourceNewBalance };
+            if (w.id === targetId && typeof txRes.targetNewBalance === 'number') {
+              return { ...w, balance: txRes.targetNewBalance };
+            }
+            return w;
+          }),
+        );
+      }
     } else {
       const newRemaining = skipDebtDeduction
         ? payload.debt.principalRemaining
@@ -639,6 +723,7 @@ function LunasiApp() {
         walletId,
         linkedTxId,
       };
+      createdPayment = newPay;
       setPayments((prev) => [...prev, newPay]);
       if (!skipDebtDeduction) {
         setDebts((prev) =>
@@ -649,8 +734,11 @@ function LunasiApp() {
           ),
         );
       }
+
+      const nextWallets = wallets.map((w) => ({ ...w }));
+      const extraTxs: TransactionRecord[] = [];
       if (chosenWallet && linkedTxId) {
-        const linkedTx: TransactionRecord = {
+        extraTxs.push({
           id: linkedTxId,
           ownerId: 'local-preview',
           type: 'pengeluaran',
@@ -662,23 +750,74 @@ function LunasiApp() {
           description: `Bayar ${payload.debt.name}${payload.extraAmount > 0 ? ' (+ekstra)' : ''}`,
           rawInput: '',
           txDate: payload.paidDate,
-        };
-        setTransactions((prev) => [linkedTx, ...prev]);
-        setWallets((prev) =>
-          prev.map((w) =>
-            w.id === chosenWallet.id
-              ? { ...w, balance: Math.max(0, w.balance - totalPaid) }
-              : w,
-          ),
-        );
+        });
+        const idx = nextWallets.findIndex((w) => w.id === chosenWallet.id);
+        if (idx >= 0) {
+          nextWallets[idx].balance = Math.max(0, nextWallets[idx].balance - totalPaid);
+        }
+      }
+
+      if (sinkingFundAmount > 0 && chosenWallet) {
+        let targetId = payload.sinkingFundTargetWalletId || '';
+        let targetWalletObj = nextWallets.find((w) => w.id === targetId);
+        if (!targetWalletObj || targetId === '__auto_create__') {
+          targetWalletObj = {
+            id: generateSafeId('wal'),
+            ownerId: 'local-preview',
+            name: 'Dana Tampung SeaBank',
+            type: 'bank',
+            balance: 0,
+            accountHint: 'Kantong Tampung Pelunasan Total',
+            isDefault: false,
+            annualYieldRate: 0,
+            interestTaxRate: 20,
+            lastInterestDate: '',
+          };
+          nextWallets.push(targetWalletObj);
+        }
+        const srcIdx = nextWallets.findIndex((w) => w.id === chosenWallet.id);
+        const dstIdx = nextWallets.findIndex((w) => w.id === targetWalletObj!.id);
+        if (srcIdx >= 0) {
+          nextWallets[srcIdx].balance = Math.max(0, nextWallets[srcIdx].balance - sinkingFundAmount);
+        }
+        if (dstIdx >= 0) {
+          nextWallets[dstIdx].balance += sinkingFundAmount;
+        }
+        extraTxs.unshift({
+          id: generateSafeId('tx'),
+          ownerId: 'local-preview',
+          type: 'transfer',
+          amount: sinkingFundAmount,
+          category: 'Transfer',
+          walletId: chosenWallet.id,
+          walletName: chosenWallet.name,
+          targetWalletId: targetWalletObj.id,
+          description: `Sisihkan ke ${targetWalletObj.name} (${payload.debt.name})`,
+          rawInput: 'Dana tampung pelunasan',
+          txDate: payload.paidDate,
+        });
+      }
+
+      if (extraTxs.length > 0) {
+        setTransactions((prev) => [...extraTxs, ...prev]);
+        setWallets(nextWallets);
       }
     }
+
     showToast(
       skipDebtDeduction
         ? `Pembayaran "${payload.debt.name}" ditandai tanpa memotong sisa hutang.`
+        : sinkingFundAmount > 0
+        ? `Pembayaran "${payload.debt.name}" & dana tampung dicatat.`
         : walletId
         ? `Pembayaran "${payload.debt.name}" dicatat & saldo dompet diperbarui.`
         : `Pembayaran "${payload.debt.name}" dicatat.`,
+      createdPayment
+        ? {
+            label: 'Urungkan',
+            onUndo: () => handleUndoPayment(createdPayment!),
+          }
+        : undefined,
     );
   };
 
@@ -858,6 +997,127 @@ function LunasiApp() {
     );
   };
 
+  const handleAddTransactionsBatch = async (
+    txs: Omit<TransactionRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>[],
+    successLabel?: string,
+  ) => {
+    if (txs.length === 0) return;
+    if (user) {
+      const created: TransactionRecord[] = [];
+      const latestBalance = new Map<string, number>();
+      for (const tx of txs) {
+        const res = await createTransactionWithWalletSync(user.uid, tx);
+        created.unshift(res.transaction);
+        latestBalance.set(tx.walletId, res.sourceNewBalance);
+        if (tx.type === 'transfer' && tx.targetWalletId && typeof res.targetNewBalance === 'number') {
+          latestBalance.set(tx.targetWalletId, res.targetNewBalance);
+        }
+      }
+      setTransactions((prev) => [...created, ...prev]);
+      setWallets((prev) =>
+        prev.map((w) =>
+          latestBalance.has(w.id) ? { ...w, balance: latestBalance.get(w.id)! } : w,
+        ),
+      );
+    } else {
+      const balanceMap = new Map(wallets.map((w) => [w.id, w.balance]));
+      const created: TransactionRecord[] = [];
+      for (const tx of txs) {
+        const srcBal = balanceMap.get(tx.walletId);
+        if (srcBal === undefined) continue;
+        const nextSrc =
+          tx.type === 'pemasukan'
+            ? srcBal + tx.amount
+            : Math.max(0, srcBal - tx.amount);
+        balanceMap.set(tx.walletId, nextSrc);
+        if (tx.type === 'transfer' && tx.targetWalletId) {
+          const dstBal = balanceMap.get(tx.targetWalletId);
+          if (dstBal !== undefined) {
+            balanceMap.set(tx.targetWalletId, dstBal + tx.amount);
+          }
+        }
+        created.unshift({
+          ...tx,
+          id: generateSafeId('tx'),
+          ownerId: 'local-preview',
+        });
+      }
+      setTransactions((prev) => [...created, ...prev]);
+      setWallets((prev) =>
+        prev.map((w) => (balanceMap.has(w.id) ? { ...w, balance: balanceMap.get(w.id)! } : w)),
+      );
+    }
+    showToast(successLabel ?? `${txs.length} transaksi berhasil dicatat.`);
+  };
+
+  const handleApplySurvivalDraws = async (payload: {
+    draws: PlannedSourceDraw[];
+    walletId: string;
+  }) => {
+    const targetWallet = wallets.find((w) => w.id === payload.walletId) ?? wallets[0];
+    if (!targetWallet || payload.draws.length === 0) return;
+
+    const dueDay = Math.min(28, Math.max(1, Number(todayDateStr.slice(8, 10)) || 25));
+    const totalNet = payload.draws.reduce((s, d) => s + d.netCashDisbursed, 0);
+
+    for (const d of payload.draws) {
+      await handleSaveDebt(
+        {
+          id: '',
+          name: `${d.sourceName} (Bertahan)`,
+          category: 'pinjaman',
+          principalOriginal: d.principalDrawn,
+          principalRemaining: d.principalDrawn,
+          monthlyPayment: d.monthlyInstallment,
+          annualInterestRate: Number((d.monthlyRatePct * 12).toFixed(2)),
+          interestType: 'flat',
+          adminFeeMonthly: 0,
+          tenorMonths: d.tenorMonths,
+          tenorStartDate: todayDateStr,
+          tenorEndDate: calculateTenorEndDate(todayDateStr, d.tenorMonths),
+          dueDay,
+          notes: `Penarikan terencana untuk bertahan hidup · cair ${d.netCashDisbursed}`,
+          status: 'aktif',
+          paymentPriority: 'utama',
+          deferredReason: '',
+        },
+        false,
+      );
+    }
+
+    await handleAddTransaction({
+      type: 'pemasukan',
+      amount: totalNet,
+      category: 'Pinjaman Bertahan',
+      walletId: targetWallet.id,
+      walletName: targetWallet.name,
+      targetWalletId: '',
+      description: `Pencairan ${payload.draws.map((d) => d.sourceName).join(' + ')}`,
+      rawInput: 'Rencana bertahan hidup',
+      txDate: todayDateStr,
+    });
+
+    showToast(
+      `${payload.draws.length} pinjaman masuk Daftar Hutang & dana cair masuk ke ${targetWallet.name}.`,
+    );
+  };
+
+  const handlePayWeeklyBatch = async (batchDebts: DebtItem[], walletId: string) => {
+    if (batchDebts.length === 0) return;
+    for (const d of batchDebts) {
+      await handleConfirmPayment({
+        debt: d,
+        periodKey: currentPeriodKey,
+        amountPaid: Math.min(d.principalRemaining, d.monthlyPayment),
+        extraAmount: 0,
+        paidDate: todayDateStr,
+        note: 'Pelunasan cepat tagihan minggu ini',
+        walletId: walletId || undefined,
+      });
+    }
+    showToast(`${batchDebts.length} tagihan minggu ini berhasil dicatat lunas.`);
+  };
+
   const handleEditTransaction = async (
     oldTx: TransactionRecord,
     patch: { amount: number; category: string; description: string; txDate: string },
@@ -960,7 +1220,21 @@ function LunasiApp() {
         }),
       );
     }
-    showToast(`Transaksi "${tx.description}" dihapus & saldo dikembalikan.`);
+    showToast(`Transaksi "${tx.description}" dihapus & saldo dikembalikan.`, {
+      label: 'Urungkan',
+      onUndo: () =>
+        handleAddTransaction({
+          type: tx.type,
+          amount: tx.amount,
+          category: tx.category,
+          walletId: tx.walletId,
+          walletName: tx.walletName,
+          targetWalletId: tx.targetWalletId,
+          description: tx.description,
+          rawInput: tx.rawInput,
+          txDate: tx.txDate,
+        }),
+    });
   };
 
   const handleImportBackup = async (backup: NormalizedBackup) => {
@@ -1331,7 +1605,8 @@ function LunasiApp() {
               <Menu className="w-5 h-5" />
             </button>
             <h1 className="text-lg font-semibold text-[#111C18] truncate">
-              {VIEW_TITLES[activeTab]}
+              <span className="sm:hidden">{MOBILE_VIEW_TITLES[activeTab]}</span>
+              <span className="hidden sm:inline">{VIEW_TITLES[activeTab]}</span>
             </h1>
           </div>
 
@@ -1406,10 +1681,12 @@ function LunasiApp() {
                   wallets={wallets}
                   transactions={transactions}
                   spending={spending}
+                  persistenceKey={user?.uid ?? 'local-preview'}
                   isDark={theme === 'dark'}
                   onSaveWallet={handleSaveWallet}
                   onDeleteWallet={handleDeleteWallet}
                   onAddTransaction={handleAddTransaction}
+                  onAddTransactionsBatch={handleAddTransactionsBatch}
                   onEditTransaction={handleEditTransaction}
                   onDeleteTransaction={handleDeleteTransaction}
                 />
@@ -1444,9 +1721,11 @@ function LunasiApp() {
                   wallets={wallets}
                   settings={settings}
                   currentPeriodKey={currentPeriodKey}
+                  persistenceKey={user?.uid ?? 'local-preview'}
                   isDark={theme === 'dark'}
                   onUpdateSettings={handleUpdateSettings}
                   onOpenReport={() => setReportModalOpen(true)}
+                  onApplySurvivalDraws={handleApplySurvivalDraws}
                 />
               )}
 
@@ -1462,6 +1741,7 @@ function LunasiApp() {
               {activeTab === 'pengingat' && (
                 <RemindersView
                   reminders={reminders}
+                  wallets={wallets}
                   todayTxCount={todayTxCount}
                   settings={settings}
                   currentPeriodKey={currentPeriodKey}
@@ -1470,6 +1750,7 @@ function LunasiApp() {
                     setSelectedPeriodKey(currentPeriodKey);
                     setPayingDebt(d);
                   }}
+                  onPayWeeklyBatch={handlePayWeeklyBatch}
                   onNavigate={handleNavigate}
                 />
               )}
@@ -1599,7 +1880,7 @@ function LunasiApp() {
             { id: 'ringkasan', label: 'Beranda', icon: LayoutDashboard },
             { id: 'dompet', label: 'Dompet', icon: Wallet },
             { id: 'hutang', label: 'Hutang', icon: ReceiptText },
-            { id: 'pengingat', label: 'Tagihan', icon: Bell },
+            { id: 'simulasi', label: 'Simulasi', icon: Calculator },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -1615,11 +1896,6 @@ function LunasiApp() {
             >
               <Icon className="w-5 h-5" />
               <span className="truncate">{item.label}</span>
-              {item.id === 'pengingat' && urgentCount > 0 && settings.remindersEnabled && (
-                <span className="absolute top-1.5 right-[22%] min-w-[16px] h-4 px-1 rounded-full bg-[#B45309] text-white text-[10px] font-mono leading-4 text-center">
-                  {urgentCount}
-                </span>
-              )}
             </button>
           );
         })}
@@ -1627,31 +1903,53 @@ function LunasiApp() {
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           aria-label="Buka menu lainnya"
-          className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#73847C] transition-colors"
+          className="relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[#73847C] transition-colors"
         >
           <Menu className="w-5 h-5" />
           <span>Lainnya</span>
+          {urgentCount > 0 && settings.remindersEnabled && (
+            <span className="absolute top-1.5 right-[22%] min-w-[16px] h-4 px-1 rounded-full bg-[#B45309] text-white text-[10px] font-mono leading-4 text-center">
+              {urgentCount}
+            </span>
+          )}
         </button>
       </nav>
 
       {/* Offline Status Pill */}
       <OfflineIndicator />
 
-      {/* Toast */}
+      {/* Toast with optional Undo */}
       {toast && (
         <div
           role="status"
+          data-testid="app-toast"
           className="fixed bottom-20 lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-white bg-[#111C18] rounded-xl shadow-lg print:hidden"
         >
-          <span>{toast}</span>
-          <button
-            type="button"
-            onClick={() => setToast('')}
-            aria-label="Tutup notifikasi"
-            className="p-0.5 text-white/70 hover:text-white rounded"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <span>{toast.message}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            {toast.onUndo && (
+              <button
+                type="button"
+                data-testid="toast-undo-btn"
+                onClick={async () => {
+                  const fn = toast.onUndo;
+                  setToast(null);
+                  if (fn) await fn();
+                }}
+                className="px-2.5 py-1 text-xs font-semibold text-[#111C18] bg-[#6ED9A6] hover:bg-[#95E3BD] rounded-md transition-colors whitespace-nowrap"
+              >
+                {toast.undoLabel || 'Urungkan'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Tutup notifikasi"
+              className="p-0.5 text-white/70 hover:text-white rounded"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
     </div>

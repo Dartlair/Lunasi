@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -20,7 +20,6 @@ import {
   formatDurationID,
   formatIDR,
   formatIDRCompact,
-  parseNumericInput,
 } from '../utils/debtMath';
 import {
   EarlyPaymentRule,
@@ -28,11 +27,18 @@ import {
   resolveEarlyPaymentRule,
 } from '../utils/paymentRules';
 import { isDebtPrepaidForPeriod } from '../utils/prepaidMath';
+import {
+  loadAlternatingScenario,
+  saveAlternatingScenario,
+} from '../utils/scenarioStorage';
+import { RupiahInput } from './RupiahInput';
 
 interface AlternatingPrepayCardProps {
   debts: DebtItem[];
   settings: UserSettings;
   currentPeriodKey?: string;
+  persistenceKey?: string;
+  onApplyExtraBudget?: (amount: number) => void;
 }
 
 const MODE_OPTIONS: { id: AlternatingMode; label: string; hint: string }[] = [
@@ -57,39 +63,87 @@ export function AlternatingPrepayCard({
   debts,
   settings,
   currentPeriodKey,
+  persistenceKey = 'local-preview',
+  onApplyExtraBudget,
 }: AlternatingPrepayCardProps) {
   const activeDebts = useMemo(
     () => debts.filter((d) => d.status === 'aktif' && d.principalRemaining > 0),
     [debts],
   );
 
-  // Local optional scenario adjustments (never mutates user settings unexpectedly)
-  const [includeLiving, setIncludeLiving] = useState(true);
-  const [livingAmount, setLivingAmount] = useState(settings.livingExpenses);
-  const [includeSavings, setIncludeSavings] = useState(true);
-  const [savingsAmount, setSavingsAmount] = useState(settings.emergencySavings);
-  const [mode, setMode] = useState<AlternatingMode>('single_rotate');
-  const [useMaxCap, setUseMaxCap] = useState(true);
-  const [customExtraInput, setCustomExtraInput] = useState<number>(0);
-  const [enforceProviderRules, setEnforceProviderRules] = useState(true);
-  const [ruleOverrides, setRuleOverrides] = useState<Record<string, EarlyPaymentRule>>({});
-  const [showAllMonths, setShowAllMonths] = useState(false);
+  const savedInitial = useMemo(() => loadAlternatingScenario(persistenceKey), [persistenceKey]);
+  const hydratedKeyRef = useRef(persistenceKey);
 
-  // Sync defaults smoothly when user changes salary/living/savings in top section
+  // Local optional scenario adjustments (never mutates user settings unexpectedly)
+  const [includeLiving, setIncludeLiving] = useState(savedInitial?.includeLiving ?? true);
+  const [livingAmount, setLivingAmount] = useState(
+    savedInitial?.livingAmount ?? settings.livingExpenses,
+  );
+  const [includeSavings, setIncludeSavings] = useState(savedInitial?.includeSavings ?? true);
+  const [savingsAmount, setSavingsAmount] = useState(
+    savedInitial?.savingsAmount ?? settings.emergencySavings,
+  );
+  const [mode, setMode] = useState<AlternatingMode>(savedInitial?.mode ?? 'single_rotate');
+  const [useMaxCap, setUseMaxCap] = useState(savedInitial?.useMaxCap ?? true);
+  const [customExtraInput, setCustomExtraInput] = useState<number>(
+    savedInitial?.customExtraInput ?? 0,
+  );
+  const [enforceProviderRules, setEnforceProviderRules] = useState(
+    savedInitial?.enforceProviderRules ?? true,
+  );
+  const [ruleOverrides, setRuleOverrides] = useState<Record<string, EarlyPaymentRule>>(
+    savedInitial?.ruleOverrides ?? {},
+  );
+  const [showAllMonths, setShowAllMonths] = useState(false);
+  const [justAppliedCap, setJustAppliedCap] = useState(false);
+
+  // Reload saved scenario if persistenceKey switches (e.g. login)
   useEffect(() => {
-    setLivingAmount(settings.livingExpenses);
+    if (hydratedKeyRef.current === persistenceKey) return;
+    hydratedKeyRef.current = persistenceKey;
+    const saved = loadAlternatingScenario(persistenceKey);
+    if (saved) {
+      if (saved.includeLiving !== undefined) setIncludeLiving(saved.includeLiving);
+      if (saved.livingAmount !== undefined) setLivingAmount(saved.livingAmount);
+      if (saved.includeSavings !== undefined) setIncludeSavings(saved.includeSavings);
+      if (saved.savingsAmount !== undefined) setSavingsAmount(saved.savingsAmount);
+      if (saved.mode) setMode(saved.mode);
+      if (saved.useMaxCap !== undefined) setUseMaxCap(saved.useMaxCap);
+      if (saved.customExtraInput !== undefined) setCustomExtraInput(saved.customExtraInput);
+      if (saved.enforceProviderRules !== undefined) setEnforceProviderRules(saved.enforceProviderRules);
+      if (saved.ruleOverrides) setRuleOverrides(saved.ruleOverrides);
+      if (Array.isArray(saved.rotationIds) && saved.rotationIds.length > 0) {
+        setRotationIds(saved.rotationIds);
+      }
+    }
+  }, [persistenceKey]);
+
+  // Sync defaults smoothly when user changes salary/living/savings in top section (only if not customized)
+  const prevSettingsLivingRef = useRef(settings.livingExpenses);
+  useEffect(() => {
+    if (prevSettingsLivingRef.current !== settings.livingExpenses) {
+      prevSettingsLivingRef.current = settings.livingExpenses;
+      setLivingAmount(settings.livingExpenses);
+    }
   }, [settings.livingExpenses]);
 
+  const prevSettingsSavingsRef = useRef(settings.emergencySavings);
   useEffect(() => {
-    setSavingsAmount(settings.emergencySavings);
+    if (prevSettingsSavingsRef.current !== settings.emergencySavings) {
+      prevSettingsSavingsRef.current = settings.emergencySavings;
+      setSavingsAmount(settings.emergencySavings);
+    }
   }, [settings.emergencySavings]);
 
   // Manage ordered rotation list across active debts
-  const [rotationIds, setRotationIds] = useState<string[]>(() =>
-    activeDebts
+  const [rotationIds, setRotationIds] = useState<string[]>(() => {
+    if (Array.isArray(savedInitial?.rotationIds) && savedInitial.rotationIds.length > 0) {
+      return savedInitial.rotationIds;
+    }
+    return activeDebts
       .filter((d) => d.paymentPriority !== 'ditunda')
-      .map((d) => d.id),
-  );
+      .map((d) => d.id);
+  });
 
   // Keep rotationIds synchronized when debts are added/removed/paid off
   useEffect(() => {
@@ -102,6 +156,34 @@ export function AlternatingPrepayCard({
         .map((d) => d.id);
     });
   }, [activeDebts]);
+
+  // Auto-persist scenario state
+  useEffect(() => {
+    saveAlternatingScenario(persistenceKey, {
+      includeLiving,
+      livingAmount,
+      includeSavings,
+      savingsAmount,
+      mode,
+      useMaxCap,
+      customExtraInput,
+      enforceProviderRules,
+      ruleOverrides,
+      rotationIds,
+    });
+  }, [
+    persistenceKey,
+    includeLiving,
+    livingAmount,
+    includeSavings,
+    savingsAmount,
+    mode,
+    useMaxCap,
+    customExtraInput,
+    enforceProviderRules,
+    ruleOverrides,
+    rotationIds,
+  ]);
 
   const result = useMemo(
     () =>
@@ -254,13 +336,29 @@ export function AlternatingPrepayCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs shrink-0 md:text-right">
-          <ShieldCheck className="w-4 h-4 text-[#0F5132] shrink-0" />
-          <span className={result.shortfallMonthsCount > 0 ? 'text-[#92400E] font-medium' : 'text-[#0F5132] font-medium'}>
-            {result.shortfallMonthsCount > 0
-              ? `Batas gaji penuh di ${result.shortfallMonthsCount} bulan`
-              : 'Aman dalam batas gaji'}
-          </span>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0 md:justify-end">
+          <div className="flex items-center gap-1.5 text-xs">
+            <ShieldCheck className="w-4 h-4 text-[#0F5132] shrink-0" />
+            <span className={result.shortfallMonthsCount > 0 ? 'text-[#92400E] font-medium' : 'text-[#0F5132] font-medium'}>
+              {result.shortfallMonthsCount > 0
+                ? `Batas gaji penuh di ${result.shortfallMonthsCount} bulan`
+                : 'Aman dalam batas gaji'}
+            </span>
+          </div>
+          {onApplyExtraBudget && (
+            <button
+              type="button"
+              data-testid="alt-apply-budget-btn"
+              onClick={() => {
+                onApplyExtraBudget(result.appliedMonthlyExtraCap);
+                setJustAppliedCap(true);
+                window.setTimeout(() => setJustAppliedCap(false), 2500);
+              }}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F5132] hover:bg-[#0B3E26] rounded-lg transition-colors whitespace-nowrap"
+            >
+              {justAppliedCap ? 'Tersinkron ke Ekstra!' : 'Terapkan ke Anggaran Ekstra'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -298,13 +396,11 @@ export function AlternatingPrepayCard({
               {includeLiving ? 'Dipotong' : 'Lewati'}
             </span>
           </label>
-          <input
-            type="text"
-            inputMode="numeric"
+          <RupiahInput
             aria-label="Nominal pengeluaran pokok skenario"
             disabled={!includeLiving}
-            value={String(livingAmount)}
-            onChange={(e) => setLivingAmount(parseNumericInput(e.target.value))}
+            value={livingAmount}
+            onChange={setLivingAmount}
             className={`w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white transition-opacity ${
               !includeLiving ? 'opacity-45 cursor-not-allowed' : ''
             }`}
@@ -332,13 +428,11 @@ export function AlternatingPrepayCard({
               {includeSavings ? 'Dipotong' : 'Lewati'}
             </span>
           </label>
-          <input
-            type="text"
-            inputMode="numeric"
+          <RupiahInput
             aria-label="Nominal tabungan atau dana darurat skenario"
             disabled={!includeSavings}
-            value={String(savingsAmount)}
-            onChange={(e) => setSavingsAmount(parseNumericInput(e.target.value))}
+            value={savingsAmount}
+            onChange={setSavingsAmount}
             className={`w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white transition-opacity ${
               !includeSavings ? 'opacity-45 cursor-not-allowed' : ''
             }`}
@@ -564,14 +658,12 @@ export function AlternatingPrepayCard({
               </button>
             </div>
             <div className="flex items-center gap-2">
-              <input
+              <RupiahInput
                 id="alt-cap-input"
-                type="text"
-                inputMode="numeric"
-                value={String(useMaxCap ? result.safeInitialExtraCap : customExtraInput)}
-                onChange={(e) => {
+                value={useMaxCap ? result.safeInitialExtraCap : customExtraInput}
+                onChange={(val) => {
                   setUseMaxCap(false);
-                  setCustomExtraInput(parseNumericInput(e.target.value));
+                  setCustomExtraInput(val);
                 }}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg"
               />

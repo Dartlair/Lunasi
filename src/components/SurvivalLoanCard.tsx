@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   LifeBuoy,
   Plus,
@@ -14,35 +15,135 @@ import {
   formatIDR,
   formatIDRCompact,
   parseDecimalRateInput,
-  parseNumericInput,
 } from '../utils/debtMath';
 import { getLoanProviderPreset, LOAN_PROVIDERS, LoanProviderId } from '../utils/loanCalculator';
 import {
+  loadSurvivalScenario,
+  saveSurvivalScenario,
+} from '../utils/scenarioStorage';
+import {
   AvailableLoanSource,
   DEFAULT_AVAILABLE_LOAN_SOURCES,
+  PlannedSourceDraw,
   planSurvivalLoanAndDebtFree,
 } from '../utils/survivalLoanPlanner';
+import { RupiahInput } from './RupiahInput';
+
+type StressPresetId = 'normal' | 'no_add_income' | 'salary_delayed' | 'medical_5m';
+
+const STRESS_PRESETS: { id: StressPresetId; label: string; hint: string }[] = [
+  { id: 'normal', label: 'Normal', hint: 'Sesuai penghasilan & kebutuhan saat ini' },
+  { id: 'no_add_income', label: 'Tanpa Tambahan Rp 0', hint: 'Pendapatan tambahan turun ke Rp 0' },
+  { id: 'salary_delayed', label: 'Gaji Telat 1 Bulan', hint: 'Tambah 1× biaya hidup ke kas mendesak' },
+  { id: 'medical_5m', label: 'Darurat +Rp 5 Jt', hint: 'Tambah kebutuhan darurat Rp 5.000.000' },
+];
 
 interface SurvivalLoanCardProps {
   debts: DebtItem[];
   wallets: WalletItem[];
   settings: UserSettings;
+  persistenceKey?: string;
+  onApplySurvivalDraws?: (payload: {
+    draws: PlannedSourceDraw[];
+    walletId: string;
+  }) => Promise<void> | void;
 }
 
-export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardProps) {
-  const [survivalMonths, setSurvivalMonths] = useState(3);
-  const [survivalExpense, setSurvivalExpense] = useState(settings.livingExpenses || 3_500_000);
-  const [urgentCashNeeded, setUrgentCashNeeded] = useState(0);
-  const [includeLiquid, setIncludeLiquid] = useState(true);
-  const [useCustomBorrow, setUseCustomBorrow] = useState(false);
-  const [customBorrowNet, setCustomBorrowNet] = useState(3_000_000);
-  const [sources, setSources] = useState<AvailableLoanSource[]>(() =>
-    DEFAULT_AVAILABLE_LOAN_SOURCES.map((s) => ({ ...s })),
+export function SurvivalLoanCard({
+  debts,
+  wallets,
+  settings,
+  persistenceKey = 'local-preview',
+  onApplySurvivalDraws,
+}: SurvivalLoanCardProps) {
+  const savedInitial = useMemo(() => loadSurvivalScenario(persistenceKey), [persistenceKey]);
+  const hydratedKeyRef = useRef(persistenceKey);
+
+  const [survivalMonths, setSurvivalMonths] = useState(savedInitial?.survivalMonths ?? 3);
+  const [survivalExpense, setSurvivalExpense] = useState(
+    savedInitial?.survivalExpense ?? (settings.livingExpenses || 3_500_000),
   );
+  const [urgentCashNeeded, setUrgentCashNeeded] = useState(savedInitial?.urgentCashNeeded ?? 0);
+  const [includeLiquid, setIncludeLiquid] = useState(savedInitial?.includeLiquid ?? true);
+  const [useCustomBorrow, setUseCustomBorrow] = useState(savedInitial?.useCustomBorrow ?? false);
+  const [customBorrowNet, setCustomBorrowNet] = useState(
+    savedInitial?.customBorrowNet ?? 3_000_000,
+  );
+  const [stressPresetId, setStressPresetId] = useState<StressPresetId>(
+    (savedInitial?.stressPresetId as StressPresetId) || 'normal',
+  );
+  const [sources, setSources] = useState<AvailableLoanSource[]>(() =>
+    Array.isArray(savedInitial?.sources) && savedInitial.sources.length > 0
+      ? savedInitial.sources
+      : DEFAULT_AVAILABLE_LOAN_SOURCES.map((s) => ({ ...s })),
+  );
+  const [targetWalletId, setTargetWalletId] = useState<string>(
+    () => wallets.find((w) => w.isDefault)?.id || wallets[0]?.id || '',
+  );
+  const [applyingDraws, setApplyingDraws] = useState(false);
+  const [appliedDrawsMessage, setAppliedDrawsMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    setSurvivalExpense(settings.livingExpenses);
+    if (!targetWalletId && wallets.length > 0) {
+      setTargetWalletId(wallets.find((w) => w.isDefault)?.id || wallets[0].id);
+    }
+  }, [wallets, targetWalletId]);
+
+  useEffect(() => {
+    if (hydratedKeyRef.current === persistenceKey) return;
+    hydratedKeyRef.current = persistenceKey;
+    const saved = loadSurvivalScenario(persistenceKey);
+    if (saved) {
+      if (saved.survivalMonths !== undefined) setSurvivalMonths(saved.survivalMonths);
+      if (saved.survivalExpense !== undefined) setSurvivalExpense(saved.survivalExpense);
+      if (saved.urgentCashNeeded !== undefined) setUrgentCashNeeded(saved.urgentCashNeeded);
+      if (saved.includeLiquid !== undefined) setIncludeLiquid(saved.includeLiquid);
+      if (saved.useCustomBorrow !== undefined) setUseCustomBorrow(saved.useCustomBorrow);
+      if (saved.customBorrowNet !== undefined) setCustomBorrowNet(saved.customBorrowNet);
+      if (saved.stressPresetId) setStressPresetId(saved.stressPresetId as StressPresetId);
+      if (Array.isArray(saved.sources) && saved.sources.length > 0) setSources(saved.sources);
+    }
+  }, [persistenceKey]);
+
+  const prevLivingRef = useRef(settings.livingExpenses);
+  useEffect(() => {
+    if (prevLivingRef.current !== settings.livingExpenses) {
+      prevLivingRef.current = settings.livingExpenses;
+      setSurvivalExpense(settings.livingExpenses);
+    }
   }, [settings.livingExpenses]);
+
+  useEffect(() => {
+    saveSurvivalScenario(persistenceKey, {
+      survivalMonths,
+      survivalExpense,
+      urgentCashNeeded,
+      includeLiquid,
+      useCustomBorrow,
+      customBorrowNet,
+      stressPresetId,
+      sources,
+    });
+  }, [
+    persistenceKey,
+    survivalMonths,
+    survivalExpense,
+    urgentCashNeeded,
+    includeLiquid,
+    useCustomBorrow,
+    customBorrowNet,
+    stressPresetId,
+    sources,
+  ]);
+
+  const stressMonthlyIncomeOverride =
+    stressPresetId === 'no_add_income' ? settings.monthlySalary : null;
+  const stressExtraUrgent =
+    stressPresetId === 'salary_delayed'
+      ? survivalExpense
+      : stressPresetId === 'medical_5m'
+      ? 5_000_000
+      : 0;
 
   const plan = useMemo(
     () =>
@@ -50,9 +151,10 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
         sources,
         survivalMonths,
         monthlySurvivalExpense: survivalExpense,
-        urgentCashNeeded,
+        urgentCashNeeded: urgentCashNeeded + stressExtraUrgent,
         includeLiquidWallets: includeLiquid,
         customBorrowTargetNet: useCustomBorrow ? customBorrowNet : null,
+        monthlyIncomeOverride: stressMonthlyIncomeOverride,
       }),
     [
       debts,
@@ -62,9 +164,11 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
       survivalMonths,
       survivalExpense,
       urgentCashNeeded,
+      stressExtraUrgent,
       includeLiquid,
       useCustomBorrow,
       customBorrowNet,
+      stressMonthlyIncomeOverride,
     ],
   );
 
@@ -185,6 +289,36 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
         </div>
       </div>
 
+      {/* Stress-Test Cashflow Presets */}
+      <div className="bg-[#F9FBFA] border border-[#E0E6E3] rounded-lg p-3.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-[#111C18]">Uji Ketahanan Arus Kas (Stress Test)</p>
+          <p className="text-[11px] text-[#73847C]">
+            {STRESS_PRESETS.find((p) => p.id === stressPresetId)?.hint}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {STRESS_PRESETS.map((preset) => {
+            const active = stressPresetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`stress-preset-${preset.id}`}
+                onClick={() => setStressPresetId(preset.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#0F5132] border-[#0F5132] text-white'
+                    : 'bg-white border-[#D4DCD8] text-[#52635B] hover:text-[#111C18]'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Survival Need Inputs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#F9FBFA] rounded-lg p-4 space-y-2">
@@ -212,12 +346,10 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
           <label htmlFor="surv-expense" className="block text-xs font-medium text-[#111C18]">
             Biaya Hidup Minimum / Bln (Rp)
           </label>
-          <input
+          <RupiahInput
             id="surv-expense"
-            type="text"
-            inputMode="numeric"
-            value={String(survivalExpense)}
-            onChange={(e) => setSurvivalExpense(parseNumericInput(e.target.value))}
+            value={survivalExpense}
+            onChange={setSurvivalExpense}
             className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white"
           />
           <p className="text-[11px] text-[#73847C] font-mono tabular-nums">
@@ -229,16 +361,16 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
           <label htmlFor="surv-urgent" className="block text-xs font-medium text-[#111C18]">
             Kebutuhan Kas Mendesak (Rp)
           </label>
-          <input
+          <RupiahInput
             id="surv-urgent"
-            type="text"
-            inputMode="numeric"
-            value={String(urgentCashNeeded)}
-            onChange={(e) => setUrgentCashNeeded(parseNumericInput(e.target.value))}
+            value={urgentCashNeeded}
+            onChange={setUrgentCashNeeded}
             className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white"
           />
           <p className="text-[11px] text-[#73847C]">
-            Opsional (kebutuhan darurat / tutup celah kas).
+            {stressExtraUrgent > 0
+              ? `Ditambah skenario +${formatIDRCompact(stressExtraUrgent)} (total ${formatIDRCompact(urgentCashNeeded + stressExtraUrgent)}).`
+              : 'Opsional (kebutuhan darurat / tutup celah kas).'}
           </p>
         </div>
 
@@ -257,13 +389,11 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
               Uji manual
             </span>
           </label>
-          <input
-            type="text"
-            inputMode="numeric"
+          <RupiahInput
             aria-label="Nominal bersih pinjaman yang diuji"
             disabled={!useCustomBorrow}
-            value={String(useCustomBorrow ? customBorrowNet : plan.recommendedNetCash)}
-            onChange={(e) => setCustomBorrowNet(parseNumericInput(e.target.value))}
+            value={useCustomBorrow ? customBorrowNet : plan.recommendedNetCash}
+            onChange={setCustomBorrowNet}
             className={`w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#D4DCD8] rounded-lg bg-white transition-opacity ${
               !useCustomBorrow ? 'opacity-70 cursor-not-allowed' : ''
             }`}
@@ -447,18 +577,10 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
                       <label className="block text-[10px] text-[#73847C] mb-1">
                         Sisa Limit (Rp)
                       </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
+                      <RupiahInput
                         aria-label={`Sisa limit ${src.name}`}
-                        value={String(src.availableLimit)}
-                        onChange={(e) =>
-                          updateSourceField(
-                            src.id,
-                            'availableLimit',
-                            parseNumericInput(e.target.value),
-                          )
-                        }
+                        value={src.availableLimit}
+                        onChange={(val) => updateSourceField(src.id, 'availableLimit', val)}
                         className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums border border-[#D4DCD8] rounded bg-white"
                       />
                     </div>
@@ -597,6 +719,63 @@ export function SurvivalLoanCard({ debts, wallets, settings }: SurvivalLoanCardP
               ))}
             </div>
           </div>
+
+          {plan.plannedDraws.length > 0 && onApplySurvivalDraws && (
+            <div
+              data-testid="surv-apply-draws-panel"
+              className="rounded-xl border border-[#0F5132]/30 bg-[#E6F2EC] p-4 space-y-3"
+            >
+              <div>
+                <p className="text-xs font-semibold text-[#0F5132]">
+                  Eksekusi Rencana Penarikan ({plan.plannedDraws.length} pinjaman · cair{' '}
+                  {formatIDR(plan.recommendedNetCash)})
+                </p>
+                <p className="text-[11px] text-[#52635B] mt-0.5 leading-relaxed">
+                  Catat langsung ke Daftar Hutang Aktif dan tambahkan dana cair bersih ke saldo dompet pilihan Anda.
+                </p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <select
+                  aria-label="Pilih dompet tujuan pencairan pinjaman bertahan hidup"
+                  value={targetWalletId}
+                  onChange={(e) => setTargetWalletId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#D4DCD8] rounded-lg text-[#111C18]"
+                >
+                  {wallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      Masuk ke {w.name} ({formatIDRCompact(w.balance)})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="surv-apply-draws-btn"
+                  disabled={applyingDraws || !targetWalletId}
+                  onClick={async () => {
+                    if (!targetWalletId) return;
+                    setApplyingDraws(true);
+                    setAppliedDrawsMessage(null);
+                    try {
+                      await onApplySurvivalDraws({
+                        draws: plan.plannedDraws,
+                        walletId: targetWalletId,
+                      });
+                      setAppliedDrawsMessage('Berhasil masuk Daftar Hutang & Dompet.');
+                    } finally {
+                      setApplyingDraws(false);
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F5132] hover:bg-[#0B3E26] disabled:opacity-50 rounded-lg transition-colors"
+                >
+                  {applyingDraws ? 'Memproses...' : 'Jadikan Hutang Aktif + Masuk Dompet'}
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              </div>
+              {appliedDrawsMessage && (
+                <p className="text-[11px] font-medium text-[#0F5132]">{appliedDrawsMessage}</p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </section>

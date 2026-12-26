@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bell, CalendarCheck2, CheckCircle2, Clock3, AlertCircle, MessageSquarePlus } from 'lucide-react';
 import {
   AppTab,
@@ -7,16 +7,19 @@ import {
   ReminderLeadDays,
   UserSettings,
   VALIDATION_LIMITS,
+  WalletItem,
 } from '../types';
-import { formatIDR, formatPeriodLabel, formatShortDateID, getTenorRangeLabel } from '../utils/debtMath';
+import { formatIDR, formatIDRCompact, formatPeriodLabel, formatShortDateID, getTenorRangeLabel } from '../utils/debtMath';
 
 interface RemindersViewProps {
   reminders: DebtReminder[];
+  wallets?: WalletItem[];
   todayTxCount: number;
   settings: UserSettings;
   currentPeriodKey: string;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onPayDebt: (debt: DebtItem) => void;
+  onPayWeeklyBatch?: (debts: DebtItem[], walletId: string) => Promise<void> | void;
   onNavigate: (tab: AppTab) => void;
 }
 
@@ -30,14 +33,26 @@ const LEAD_LABELS: Record<ReminderLeadDays, string> = {
 
 export function RemindersView({
   reminders,
+  wallets = [],
   todayTxCount,
   settings,
   currentPeriodKey,
   onUpdateSettings,
   onPayDebt,
+  onPayWeeklyBatch,
   onNavigate,
 }: RemindersViewProps) {
   const [notifyFeedback, setNotifyFeedback] = useState('');
+  const [batchWalletId, setBatchWalletId] = useState(
+    () => wallets.find((w) => w.isDefault)?.id || wallets[0]?.id || '',
+  );
+  const [batchPaying, setBatchPaying] = useState(false);
+
+  useEffect(() => {
+    if (!batchWalletId && wallets.length > 0) {
+      setBatchWalletId(wallets.find((w) => w.isDefault)?.id || wallets[0].id);
+    }
+  }, [wallets, batchWalletId]);
 
   const overdueCount = reminders.filter((r) => r.urgency === 'terlambat').length;
   const dueSoonCount = reminders.filter(
@@ -46,6 +61,15 @@ export function RemindersView({
   const deferredCount = reminders.filter((r) => r.urgency === 'ditunda').length;
   const prepaidCount = reminders.filter((r) => r.urgency === 'dibayar_depan').length;
   const paidCount = reminders.filter((r) => r.isPaidThisMonth).length;
+
+  const dueThisWeek = reminders.filter(
+    (r) =>
+      !r.isPaidThisMonth &&
+      r.urgency !== 'ditunda' &&
+      r.urgency !== 'dibayar_depan' &&
+      r.daysUntilDue <= 7,
+  );
+  const dueThisWeekTotal = dueThisWeek.reduce((s, r) => s + r.debt.monthlyPayment, 0);
 
   const handleToggleBrowserNotify = async () => {
     setNotifyFeedback('');
@@ -283,6 +307,58 @@ export function RemindersView({
           <CheckCircle2 className="w-6 h-6 text-[#0F5132]" />
         </div>
       </section>
+
+      {/* Weekly Batch Payment Bar */}
+      {dueThisWeek.length > 0 && onPayWeeklyBatch && (
+        <section
+          data-testid="weekly-batch-pay-bar"
+          className="bg-[#E6F2EC] border border-[#0F5132]/25 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
+          <div className="space-y-0.5">
+            <p className="text-sm font-semibold text-[#0F5132]">
+              {dueThisWeek.length} tagihan jatuh tempo ≤ 7 hari ({formatIDR(dueThisWeekTotal)})
+            </p>
+            <p className="text-xs text-[#52635B]">
+              Lunasi seluruh cicilan mendesak minggu ini dalam sekali klik dan langsung sinkron ke saldo dompet.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+            {wallets.length > 0 && (
+              <select
+                aria-label="Dompet sumber bayar tagihan minggu ini"
+                value={batchWalletId}
+                onChange={(e) => setBatchWalletId(e.target.value)}
+                className="px-3 py-2 text-xs bg-white border border-[#D4DCD8] rounded-lg text-[#111C18]"
+              >
+                {wallets.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name} ({formatIDRCompact(w.balance)})
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              data-testid="pay-weekly-batch-btn"
+              disabled={batchPaying}
+              onClick={async () => {
+                setBatchPaying(true);
+                try {
+                  await onPayWeeklyBatch(
+                    dueThisWeek.map((r) => r.debt),
+                    batchWalletId,
+                  );
+                } finally {
+                  setBatchPaying(false);
+                }
+              }}
+              className="px-4 py-2 text-xs font-medium text-white bg-[#0F5132] hover:bg-[#0B3E26] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              {batchPaying ? 'Memproses...' : `Bayar Semua Minggu Ini (${dueThisWeek.length})`}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Chronological Reminder Schedule */}
       <section className="bg-white border border-[#E0E6E3] rounded-xl overflow-hidden">
